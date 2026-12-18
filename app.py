@@ -1,18 +1,25 @@
 import streamlit as st
 import streamlit.components.v1 as components
 import requests
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 st.set_page_config(
     page_title="2027 Snow Reservoir Condition — Dungeness River Basin",
     layout="wide"
 )
 
-@st.cache_data(ttl=3600)
-def fetch_dungeness_snotel():
+# Current access date in Pacific Time
+now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
+query_date_str = now_pt.strftime("%B %d, %Y")
+query_key = now_pt.strftime("%Y-%m-%d")
+
+@st.cache_data(ttl=300)
+def fetch_dungeness_snotel(date_key: str):
     """Fetches latest Dungeness SNOTEL (#943) daily SWE CSV from USDA NRCS."""
     url = (
-        "[https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/](https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/)"
-        "daily/943:WA:SNTL%7Cid=%22%22%7Cname/-7,0/WTEQ::value"
+        "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/"
+        "daily/943:WA:SNTL%7Cid=%22%22%7Cname/-10,0/WTEQ::value"
     )
     try:
         r = requests.get(url, headers={"User-Agent": "DungenessSnowApp/1.0"}, timeout=10)
@@ -26,13 +33,14 @@ def fetch_dungeness_snotel():
         pass
     return "2026-12-07 (fallback)", 0.20
 
-obs_date, current_swe = fetch_dungeness_snotel()
+obs_date, current_swe = fetch_dungeness_snotel(query_key)
 avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
+st.subheader("Protect the Peninsula's Future")
 st.caption(
-    f"SNOTEL Station #943 (DGSW1) • Reading Date: {obs_date} • "
+    f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • "
     f"Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)"
 )
 
@@ -138,7 +146,7 @@ html_template = """<!DOCTYPE html>
 <body>
   <div class="card">
     <div class="graphic-wrap">
-      <svg id="scene" viewBox="0 0 960 560" xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)">
+      <svg id="scene" viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#1e3a5f"/>
@@ -172,12 +180,17 @@ html_template = """<!DOCTYPE html>
         <path d="M0,445 Q240,425 480,448 T960,440 L960,560 L0,560 Z" fill="url(#groundGrad)"/>
         <ellipse cx="480" cy="508" rx="108" ry="16" fill="#64748b" opacity="0.28"/>
 
-        <text x="480" y="42" text-anchor="middle" fill="#ffffff" font-size="26" font-weight="700"
+        <!-- Main title, short title, and explicit dates -->
+        <text x="480" y="34" text-anchor="middle" fill="#ffffff" font-size="24" font-weight="700"
               style="text-shadow: 0 2px 6px rgba(0,0,0,0.35);">
           2027 Snow Reservoir Condition — Dungeness River Basin
         </text>
-        <text x="480" y="68" text-anchor="middle" fill="#e2e8f0" font-size="14" font-weight="500">
-          Dungeness SNOTEL #943 (DGSW1) • As of __OBS_DATE__ • Full Height = 35-Year Average Snowpack
+        <text x="480" y="57" text-anchor="middle" fill="#fde68a" font-size="16" font-weight="600"
+              style="text-shadow: 0 1px 4px rgba(0,0,0,0.35);">
+          Protect the Peninsula's Future
+        </text>
+        <text x="480" y="77" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="500">
+          Accessed: __QUERY_DATE__ • SNOTEL #943 (DGSW1) Data Date: __OBS_DATE__ • Full Height = 35-Yr Avg
         </text>
 
         <g clip-path="url(#snowmanClip)">
@@ -217,7 +230,7 @@ html_template = """<!DOCTYPE html>
         <polygon points="480,174 524,183 480,187" fill="#f97316" stroke="#c2410c" stroke-width="1.2"/>
 
         <rect x="424" y="128" width="112" height="12" rx="5" fill="#1e293b"/>
-        <rect x="444" y="80" width="72" height="50" rx="3" fill="#0f172a"/>
+        <rect x="444" y="88" width="72" height="42" rx="3" fill="#0f172a"/>
         <rect x="444" y="116" width="72" height="10" fill="#b91c1c"/>
 
         <g id="gauge" font-size="12" font-weight="600" fill="#ffffff">
@@ -234,12 +247,20 @@ html_template = """<!DOCTYPE html>
           <text x="278" y="509" text-anchor="end">0%</text>
         </g>
 
-        <g transform="translate(665, 315)">
-          <rect x="0" y="0" width="235" height="96" rx="12" fill="rgba(15, 23, 42, 0.78)" stroke="#38bdf8" stroke-width="1.5"/>
-          <text x="18" y="28" fill="#94a3b8" font-size="12" font-weight="600">CURRENT SNOWPACK</text>
-          <text id="badgePct" x="18" y="60" fill="#ffffff" font-size="30" font-weight="700">__PCT_INT__%</text>
-          <text id="badgeSub" x="18" y="82" fill="#7dd3fc" font-size="13" font-weight="500">__CURRENT_SWE__ in. / __AVG_SWE__ in. avg</text>
+        <g transform="translate(665, 305)">
+          <rect x="0" y="0" width="245" height="114" rx="12" fill="rgba(15, 23, 42, 0.80)" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="18" y="26" fill="#94a3b8" font-size="11" font-weight="600">CURRENT SNOWPACK</text>
+          <text id="badgePct" x="18" y="58" fill="#ffffff" font-size="30" font-weight="700">__PCT_INT__%</text>
+          <text id="badgeSub" x="18" y="80" fill="#7dd3fc" font-size="13" font-weight="500">__CURRENT_SWE__ in. / __AVG_SWE__ in. avg</text>
+          <text x="18" y="100" fill="#cbd5e1" font-size="11" font-weight="500">Data Date: __OBS_DATE__</text>
         </g>
+
+        <!-- Subtle cursive creator credit -->
+        <text x="942" y="544" text-anchor="end" fill="#475569" opacity="0.82"
+              font-family="Georgia, 'Brush Script MT', cursive, serif"
+              font-size="13" font-style="italic" font-weight="400">
+          Created by Oracador
+        </text>
 
         <g id="snowLayer"></g>
       </svg>
@@ -304,7 +325,7 @@ html_template = """<!DOCTYPE html>
     snowLayer.innerHTML = "";
     if (!snowOn) return;
     for (let i = 0; i < 36; i++) {
-      const c = document.createElementNS("[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)", "circle");
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
       c.setAttribute("cx", (Math.random() * 960).toFixed(1));
       c.setAttribute("cy", (Math.random() * 540).toFixed(1));
       c.setAttribute("r", (1.2 + Math.random() * 2.4).toFixed(1));
@@ -331,6 +352,7 @@ html_template = """<!DOCTYPE html>
 
 html_code = (
     html_template
+    .replace("__QUERY_DATE__", query_date_str)
     .replace("__OBS_DATE__", obs_date)
     .replace("__PCT_INT__", f"{pct_of_avg:.0f}")
     .replace("__LIVE_PCT__", f"{pct_of_avg:.2f}")
