@@ -11,25 +11,23 @@ st.set_page_config(
 def fetch_dungeness_snotel():
     """Fetches latest Dungeness SNOTEL (#943) daily SWE CSV from USDA NRCS."""
     url = (
-        "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/"
+        "[https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/](https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/)"
         "daily/943:WA:SNTL%7Cid=%22%22%7Cname/-7,0/WTEQ::value"
     )
     try:
         r = requests.get(url, headers={"User-Agent": "DungenessSnowApp/1.0"}, timeout=10)
         r.raise_for_status()
         lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
-        # Walk backward to find the most recent non-empty numeric SWE reading
         for ln in reversed(lines[1:]):
             parts = ln.split(",")
             if len(parts) >= 2 and parts[1].strip():
                 return parts[0].strip(), float(parts[1].strip())
     except Exception:
         pass
-    # Fallback reading if NRCS endpoint is temporarily unreachable
     return "2026-12-07 (fallback)", 0.20
 
 obs_date, current_swe = fetch_dungeness_snotel()
-avg_35yr = 1.80  # Mid-December historical baseline (inches SWE)
+avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
@@ -38,15 +36,15 @@ st.caption(
     f"Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)"
 )
 
-html_code = f"""<!DOCTYPE html>
+html_template = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>2027 Snow Reservoir Condition</title>
 <style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     background: #f1f5f9;
     color: #0f172a;
@@ -54,8 +52,8 @@ html_code = f"""<!DOCTYPE html>
     flex-direction: column;
     align-items: center;
     padding: 16px;
-  }}
-  .card {{
+  }
+  .card {
     width: 100%;
     max-width: 980px;
     background: #ffffff;
@@ -63,18 +61,18 @@ html_code = f"""<!DOCTYPE html>
     box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
     overflow: hidden;
     border: 1px solid #e2e8f0;
-  }}
-  .graphic-wrap {{
+  }
+  .graphic-wrap {
     position: relative;
     width: 100%;
     background: #0f172a;
-  }}
-  svg {{
+  }
+  svg {
     display: block;
     width: 100%;
     height: auto;
-  }}
-  .controls {{
+  }
+  .controls {
     padding: 18px 24px 22px;
     background: #ffffff;
     display: grid;
@@ -82,30 +80,30 @@ html_code = f"""<!DOCTYPE html>
     gap: 18px;
     align-items: center;
     border-top: 1px solid #e2e8f0;
-  }}
-  @media (max-width: 720px) {{
-    .controls {{ grid-template-columns: 1fr; }}
-  }}
-  .slider-group label {{
+  }
+  @media (max-width: 720px) {
+    .controls { grid-template-columns: 1fr; }
+  }
+  .slider-group label {
     display: flex;
     justify-content: space-between;
     font-size: 14px;
     font-weight: 600;
     margin-bottom: 8px;
     color: #1e293b;
-  }}
-  input[type="range"] {{
+  }
+  input[type="range"] {
     width: 100%;
     accent-color: #0284c7;
     cursor: pointer;
-  }}
-  .preset-row {{
+  }
+  .preset-row {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
     justify-content: flex-end;
-  }}
-  button {{
+  }
+  button {
     border: 1px solid #cbd5e1;
     background: #f8fafc;
     color: #0f172a;
@@ -115,109 +113,85 @@ html_code = f"""<!DOCTYPE html>
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s, border-color 0.15s;
-  }}
-  button:hover {{
+  }
+  button:hover {
     background: #e0f2fe;
     border-color: #38bdf8;
-  }}
-  button.primary {{
+  }
+  button.primary {
     background: #0284c7;
     color: #ffffff;
     border-color: #0284c7;
-  }}
-  button.primary:hover {{
+  }
+  button.primary:hover {
     background: #0369a1;
-  }}
-  .snow-flake {{
+  }
+  .snow-flake {
     animation: fall linear infinite;
-  }}
-  @keyframes fall {{
-    from {{ transform: translateY(-20px); }}
-    to {{ transform: translateY(580px); }}
-  }}
+  }
+  @keyframes fall {
+    from { transform: translateY(-20px); }
+    to { transform: translateY(580px); }
+  }
 </style>
 </head>
 <body>
   <div class="card">
     <div class="graphic-wrap">
-      <svg id="scene" viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
+      <svg id="scene" viewBox="0 0 960 560" xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)">
         <defs>
-          <!-- Sky gradient -->
           <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#1e3a5f"/>
             <stop offset="55%" stop-color="#4a7fa5"/>
             <stop offset="100%" stop-color="#cfe2f3"/>
           </linearGradient>
-
-          <!-- Foreground meadow snow -->
           <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#dde8f0"/>
             <stop offset="100%" stop-color="#b6cad8"/>
           </linearGradient>
-
-          <!-- Clip path defining the snowman body silhouette from feet (y=505) to head top (y=125) -->
           <clipPath id="snowmanClip">
-            <!-- Bottom snowball -->
             <circle cx="480" cy="415" r="90"/>
-            <!-- Middle snowball -->
             <circle cx="480" cy="285" r="68"/>
-            <!-- Head snowball -->
             <circle cx="480" cy="175" r="48"/>
           </clipPath>
         </defs>
 
-        <!-- Sky -->
         <rect x="0" y="0" width="960" height="560" fill="url(#skyGrad)"/>
-
-        <!-- Subtle winter sun glow -->
         <circle cx="770" cy="105" r="56" fill="#fef3c7" opacity="0.25"/>
         <circle cx="770" cy="105" r="34" fill="#fef9c3" opacity="0.85"/>
 
-        <!-- Distant Olympic Mountains range -->
         <polygon points="0,390 120,250 220,315 350,185 450,275 590,155 710,270 840,195 960,295 960,460 0,460"
                  fill="#334155"/>
-        <!-- Snow-capped peaks -->
         <polygon points="120,250 86,290 112,284 128,298 148,284 166,280" fill="#f8fafc"/>
         <polygon points="350,185 298,238 332,228 352,248 378,225 404,234" fill="#f8fafc"/>
         <polygon points="590,155 530,218 564,205 588,232 618,204 652,216" fill="#f8fafc"/>
         <polygon points="840,195 788,244 820,235 840,256 866,232 894,242" fill="#f8fafc"/>
 
-        <!-- Midground forested foothills -->
         <polygon points="0,420 140,350 280,395 440,340 620,390 790,345 960,400 960,490 0,490"
                  fill="#1e3a3a" opacity="0.88"/>
-
-        <!-- Valley floor -->
         <path d="M0,445 Q240,425 480,448 T960,440 L960,560 L0,560 Z" fill="url(#groundGrad)"/>
-
-        <!-- Snowman ground shadow -->
         <ellipse cx="480" cy="508" rx="108" ry="16" fill="#64748b" opacity="0.28"/>
 
-        <!-- Title banner -->
         <text x="480" y="42" text-anchor="middle" fill="#ffffff" font-size="26" font-weight="700"
               style="text-shadow: 0 2px 6px rgba(0,0,0,0.35);">
           2027 Snow Reservoir Condition — Dungeness River Basin
         </text>
         <text x="480" y="68" text-anchor="middle" fill="#e2e8f0" font-size="14" font-weight="500">
-          Dungeness SNOTEL #943 (DGSW1) • As of {obs_date} • Full Height = 35-Year Average Snowpack
+          Dungeness SNOTEL #943 (DGSW1) • As of __OBS_DATE__ • Full Height = 35-Year Average Snowpack
         </text>
 
-        <!-- Dominant Snowman: 1. Light gray base (represents empty portion of 35-yr avg) -->
         <g clip-path="url(#snowmanClip)">
           <rect x="360" y="120" width="240" height="390" fill="#d1d5db"/>
-          <!-- 2. Bright white fill rising from feet (y=505) to head top (y=127) -->
           <rect id="snowFillRect" x="360" y="505" width="240" height="0" fill="#ffffff"/>
-          <!-- Subtle fill level line -->
           <line id="fillLine" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
         </g>
 
-        <!-- Crisp Snowman Outline -->
         <g fill="none" stroke="#334155" stroke-width="3.5">
           <circle cx="480" cy="415" r="90"/>
           <circle cx="480" cy="285" r="68"/>
           <circle cx="480" cy="175" r="48"/>
         </g>
 
-        <!-- Twig Arms -->
         <g stroke="#5c4033" stroke-width="6" stroke-linecap="round">
           <line x1="414" y1="278" x2="342" y2="232"/>
           <line x1="366" y1="248" x2="352" y2="215" stroke-width="4"/>
@@ -225,16 +199,13 @@ html_code = f"""<!DOCTYPE html>
           <line x1="594" y1="248" x2="608" y2="215" stroke-width="4"/>
         </g>
 
-        <!-- Scarf -->
         <path d="M432,216 Q480,236 528,216 L532,232 Q480,252 428,232 Z" fill="#b91c1c"/>
         <path d="M510,228 L526,292 L502,296 L492,232 Z" fill="#dc2626"/>
 
-        <!-- Buttons -->
         <circle cx="480" cy="268" r="6.5" fill="#1e293b"/>
         <circle cx="480" cy="296" r="6.5" fill="#1e293b"/>
         <circle cx="480" cy="324" r="6.5" fill="#1e293b"/>
 
-        <!-- Eyes & Smile -->
         <circle cx="464" cy="164" r="5" fill="#0f172a"/>
         <circle cx="496" cy="164" r="5" fill="#0f172a"/>
         <circle cx="462" cy="193" r="3" fill="#0f172a"/>
@@ -243,13 +214,128 @@ html_code = f"""<!DOCTYPE html>
         <circle cx="489" cy="199" r="3" fill="#0f172a"/>
         <circle cx="498" cy="193" r="3" fill="#0f172a"/>
 
-        <!-- Carrot Nose -->
         <polygon points="480,174 524,183 480,187" fill="#f97316" stroke="#c2410c" stroke-width="1.2"/>
 
-        <!-- Top Hat -->
         <rect x="424" y="128" width="112" height="12" rx="5" fill="#1e293b"/>
         <rect x="444" y="80" width="72" height="50" rx="3" fill="#0f172a"/>
         <rect x="444" y="116" width="72" height="10" fill="#b91c1c"/>
 
-        <!-- Percentage Scale Gauge on the left of the snowman -->
-        <g
+        <g id="gauge" font-size="12" font-weight="600" fill="#ffffff">
+          <line x1="295" y1="127" x2="295" y2="505" stroke="#e2e8f0" stroke-width="2" opacity="0.8"/>
+          <line x1="286" y1="127" x2="304" y2="127" stroke="#e2e8f0" stroke-width="2"/>
+          <text x="278" y="131" text-anchor="end">100%</text>
+          <line x1="288" y1="221.5" x2="302" y2="221.5" stroke="#e2e8f0" stroke-width="1.5"/>
+          <text x="278" y="225.5" text-anchor="end">75%</text>
+          <line x1="286" y1="316" x2="304" y2="316" stroke="#e2e8f0" stroke-width="2"/>
+          <text x="278" y="320" text-anchor="end">50%</text>
+          <line x1="288" y1="410.5" x2="302" y2="410.5" stroke="#e2e8f0" stroke-width="1.5"/>
+          <text x="278" y="414.5" text-anchor="end">25%</text>
+          <line x1="286" y1="505" x2="304" y2="505" stroke="#e2e8f0" stroke-width="2"/>
+          <text x="278" y="509" text-anchor="end">0%</text>
+        </g>
+
+        <g transform="translate(665, 315)">
+          <rect x="0" y="0" width="235" height="96" rx="12" fill="rgba(15, 23, 42, 0.78)" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="18" y="28" fill="#94a3b8" font-size="12" font-weight="600">CURRENT SNOWPACK</text>
+          <text id="badgePct" x="18" y="60" fill="#ffffff" font-size="30" font-weight="700">__PCT_INT__%</text>
+          <text id="badgeSub" x="18" y="82" fill="#7dd3fc" font-size="13" font-weight="500">__CURRENT_SWE__ in. / __AVG_SWE__ in. avg</text>
+        </g>
+
+        <g id="snowLayer"></g>
+      </svg>
+    </div>
+
+    <div class="controls">
+      <div class="slider-group">
+        <label for="pctSlider">
+          <span>Snowpack % of 35-Year Average</span>
+          <span id="sliderVal">__PCT_INT__%</span>
+        </label>
+        <input id="pctSlider" type="range" min="0" max="100" step="1" value="__PCT_INT__" />
+      </div>
+      <div class="preset-row">
+        <button id="btnLive" class="primary">Live (__PCT_INT__%)</button>
+        <button data-pct="30">30%</button>
+        <button data-pct="60">60%</button>
+        <button data-pct="100">100%</button>
+        <button id="btnSnow">Toggle Snow</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const FEET_Y = 505;
+  const HEAD_TOP_Y = 127;
+  const FULL_HEIGHT = FEET_Y - HEAD_TOP_Y;
+  const AVG_SWE = __AVG_SWE__;
+  const LIVE_PCT = __LIVE_PCT__;
+
+  const snowFillRect = document.getElementById("snowFillRect");
+  const fillLine = document.getElementById("fillLine");
+  const pctSlider = document.getElementById("pctSlider");
+  const sliderVal = document.getElementById("sliderVal");
+  const badgePct = document.getElementById("badgePct");
+  const badgeSub = document.getElementById("badgeSub");
+  const snowLayer = document.getElementById("snowLayer");
+
+  function updateSnowman(pct) {
+    const clamped = Math.max(0, Math.min(100, Number(pct)));
+    const fillHeight = (clamped / 100) * FULL_HEIGHT;
+    const fillY = FEET_Y - fillHeight;
+    snowFillRect.setAttribute("y", fillY.toFixed(1));
+    snowFillRect.setAttribute("height", fillHeight.toFixed(1));
+    fillLine.setAttribute("y1", fillY.toFixed(1));
+    fillLine.setAttribute("y2", fillY.toFixed(1));
+    sliderVal.textContent = Math.round(clamped) + "%";
+    badgePct.textContent = Math.round(clamped) + "%";
+    const swe = (clamped / 100) * AVG_SWE;
+    badgeSub.textContent = swe.toFixed(2) + " in. / " + AVG_SWE.toFixed(2) + " in. avg";
+    pctSlider.value = Math.round(clamped);
+  }
+
+  pctSlider.addEventListener("input", (e) => updateSnowman(e.target.value));
+  document.getElementById("btnLive").addEventListener("click", () => updateSnowman(LIVE_PCT));
+  document.querySelectorAll("button[data-pct]").forEach((btn) => {
+    btn.addEventListener("click", () => updateSnowman(btn.getAttribute("data-pct")));
+  });
+
+  let snowOn = true;
+  function buildSnow() {
+    snowLayer.innerHTML = "";
+    if (!snowOn) return;
+    for (let i = 0; i < 36; i++) {
+      const c = document.createElementNS("[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)", "circle");
+      c.setAttribute("cx", (Math.random() * 960).toFixed(1));
+      c.setAttribute("cy", (Math.random() * 540).toFixed(1));
+      c.setAttribute("r", (1.2 + Math.random() * 2.4).toFixed(1));
+      c.setAttribute("fill", "#ffffff");
+      c.setAttribute("opacity", (0.35 + Math.random() * 0.5).toFixed(2));
+      c.classList.add("snow-flake");
+      c.style.animationDuration = (6 + Math.random() * 8).toFixed(1) + "s";
+      c.style.animationDelay = (-Math.random() * 10).toFixed(1) + "s";
+      snowLayer.appendChild(c);
+    }
+  }
+
+  document.getElementById("btnSnow").addEventListener("click", () => {
+    snowOn = !snowOn;
+    buildSnow();
+  });
+
+  updateSnowman(LIVE_PCT);
+  buildSnow();
+</script>
+</body>
+</html>
+"""
+
+html_code = (
+    html_template
+    .replace("__OBS_DATE__", obs_date)
+    .replace("__PCT_INT__", f"{pct_of_avg:.0f}")
+    .replace("__LIVE_PCT__", f"{pct_of_avg:.2f}")
+    .replace("__CURRENT_SWE__", f"{current_swe:.2f}")
+    .replace("__AVG_SWE__", f"{avg_35yr:.2f}")
+)
+
+components.html(html_code, height=690, scrolling=False)
