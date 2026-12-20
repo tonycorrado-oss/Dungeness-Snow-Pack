@@ -378,4 +378,88 @@ html_template = """<!DOCTYPE html>
   ];
   const pctSlider = document.getElementById("pctSlider");
   const sliderVal = document.getElementById("sliderVal");
-  const badgePct
+  const badgePct = document.getElementById("badgePct");
+  const badgeSub = document.getElementById("badgeSub");
+  const snowLayer = document.getElementById("snowLayer");
+  const btnLive = document.getElementById("btnLive");
+  const btnSnow = document.getElementById("btnSnow");
+
+  let snowEnabled = true;
+
+  function renderSnowflakes() {
+    snowLayer.innerHTML = "";
+    if (!snowEnabled) return;
+    const ns = "http://www.w3.org/2000/svg";
+    for (let i = 0; i < 42; i++) {
+      const c = document.createElementNS(ns, "circle");
+      const r = (Math.random() * 2.5 + 1.2).toFixed(1);
+      const cx = (Math.random() * 960).toFixed(1);
+      const dur = (Math.random() * 6 + 6).toFixed(1);
+      const delay = (-Math.random() * 12).toFixed(1);
+      c.setAttribute("cx", cx);
+      c.setAttribute("cy", "-10");
+      c.setAttribute("r", r);
+      c.setAttribute("fill", "#ffffff");
+      c.setAttribute("opacity", (Math.random() * 0.55 + 0.35).toFixed(2));
+      c.classList.add("snow-flake");
+      c.style.animationDuration = dur + "s";
+      c.style.animationDelay = delay + "s";
+      snowLayer.appendChild(c);
+    }
+  }
+
+  function updateDisplay(pct) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const fillH = (clamped / 100) * FULL_HEIGHT;
+    const fillY = FEET_Y - fillH;
+
+    fillRects.forEach((rect) => {
+      rect.setAttribute("y", fillY.toFixed(1));
+      rect.setAttribute("height", fillH.toFixed(1));
+    });
+    fillLines.forEach((line) => {
+      line.setAttribute("y1", fillY.toFixed(1));
+      line.setAttribute("y2", fillY.toFixed(1));
+    });
+
+    const sweVal = (clamped / 100) * AVG_SWE;
+    const pctRound = Math.round(clamped);
+    pctSlider.value = pctRound;
+    sliderVal.textContent = pctRound + "%";
+    badgePct.textContent = pctRound + "%";
+    badgeSub.textContent = sweVal.toFixed(2) + " in. / " + AVG_SWE.toFixed(2) + " in. avg";
+  }
+
+  pctSlider.addEventListener("input", (e) => {
+    updateDisplay(parseFloat(e.target.value));
+  });
+
+  btnLive.addEventListener("click", () => updateDisplay(LIVE_PCT));
+
+  document.querySelectorAll("button[data-pct]").forEach((btn) => {
+    btn.addEventListener("click", () => updateDisplay(parseFloat(btn.dataset.pct)));
+  });
+
+  btnSnow.addEventListener("click", () => {
+    snowEnabled = !snowEnabled;
+    renderSnowflakes();
+  });
+
+  updateDisplay(LIVE_PCT);
+  renderSnowflakes();
+</script>
+</body>
+</html>
+"""
+
+html_output = (
+    html_template
+    .replace("__QUERY_DATE__", query_date_str)
+    .replace("__OBS_DATE__", obs_date)
+    .replace("__PCT_INT__", f"{pct_of_avg:.0f}")
+    .replace("__CURRENT_SWE__", f"{current_swe:.2f}")
+    .replace("__AVG_SWE__", f"{avg_35yr:.2f}")
+    .replace("__LIVE_PCT__", f"{pct_of_avg:.2f}")
+)
+
+components.html(html_output, height=700,
