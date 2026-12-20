@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,9 +36,28 @@ def load_fresh_cache():
         return None
     return None
 
+def fetch_nwrfc_fallback(headers):
+    url = "https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1"
+    r = requests.get(url, headers=headers, timeout=(6, 15))
+    r.raise_for_status()
+    text = re.sub(r"<[^>]+>", " ", r.text)
+    text = re.sub(r"\s+", " ", text)
+    # Match rows like: 2026-12-20 06:00 1.25  (ignoring -9999 placeholders)
+    matches = re.findall(r"(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}\s+(-?\d+\.\d+)", text)
+    for dt, val in reversed(matches):
+        v = float(val)
+        if v >= 0 and v != 9999:
+            return dt, v, "NOAA NWRFC (DGSW1)", None
+    # Secondary match for labeled SWE lines
+    m = re.search(r"SWE[^0-9\-]*(-?\d+\.\d+)", text, re.IGNORECASE)
+    if m and float(m.group(1)) >= 0:
+        return today_iso, float(m.group(1)), "NOAA NWRFC (DGSW1)", None
+    raise ValueError("No valid SWE row found on NWRFC page")
+
 def fetch_snotel():
-    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "application/json,text/csv,*/*"}
+    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "text/html,application/json,text/csv,*/*"}
     errs = []
+    # 1. USDA NRCS AWDB REST API
     rest_url = f"https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ&duration=DAILY&beginDate={start_iso}&endDate={today_iso}"
     for attempt in range(2):
         try:
@@ -57,6 +77,7 @@ def fetch_snotel():
                 continue
             errs.append(f"REST: {e}")
 
+    # 2. USDA NRCS CSV
     csv_url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-21,0/WTEQ::value"
     try:
         r = requests.get(csv_url, headers=headers, timeout=(6, 15))
@@ -70,6 +91,13 @@ def fetch_snotel():
             errs.append(f"CSV HTTP {r.status_code}")
     except Exception as e:
         errs.append(f"CSV: {e}")
+
+    # 3. NOAA NWRFC HTML Fallback
+    try:
+        return fetch_nwrfc_fallback(headers)
+    except Exception as e:
+        errs.append(f"NWRFC: {e}")
+
     return None, None, None, " | ".join(errs)
 
 obs_date, current_swe, source_name, fetch_err = fetch_snotel()
@@ -80,18 +108,18 @@ else:
     cached = load_fresh_cache()
     if cached:
         obs_date, current_swe, c_src, c_time = cached
-        st.warning(f"NRCS timed out ({fetch_err}). Using cached {c_src} from {c_time} (Data Date: {obs_date}).")
+        st.warning(f"Live servers timed out ({fetch_err}). Using cached {c_src} from {c_time} (Data Date: {obs_date}).")
         obs_date = f"{obs_date} (cached)"
     else:
-        st.error(f"Could not reach USDA NRCS servers ({fetch_err}) and no fresh cache available.")
+        st.error(f"Could not reach USDA NRCS or NWRFC servers ({fetch_err}) and no fresh cache available.")
         obs_date, current_swe = f"Unavailable ({today_iso})", 0.0
 
-avg_35yr = 1.80
+avg_35yr = 1.90  # Updated to match NWRFC 1991-2020 30-yr average
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
 st.subheader("Protect the Peninsula's Future / LWV Water committee")
-st.caption(f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)")
+st.caption(f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. avg)")
 
 html = f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><style>
@@ -150,7 +178,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <g id="snowLayer"></g>
 </svg>
 <div class="ctrl">
-  <div class="sgrp"><label><span>Snowpack % of 35-Year Average</span><span id="sVal">{pct_of_avg:.0f}%</span></label><input id="sl" type="range" min="0" max="100" value="{pct_of_avg:.0f}"></div>
+  <div class="sgrp"><label><span>Snowpack % of 30-Year Average</span><span id="sVal">{pct_of_avg:.0f}%</span></label><input id="sl" type="range" min="0" max="100" value="{pct_of_avg:.0f}"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <button id="bLive" class="pri">Live ({pct_of_avg:.0f}%)</button>
     <button onclick="setPct(30)">30%</button><button onclick="setPct(60)">60%</button><button onclick="setPct(100)">100%</button>
