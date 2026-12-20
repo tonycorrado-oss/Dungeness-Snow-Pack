@@ -21,11 +21,6 @@ query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
 start_iso = (now_pt - timedelta(days=21)).strftime("%Y-%m-%d")
 
-col_btn, col_status = st.columns([1, 4])
-with col_btn:
-    if st.button("Refresh SNOTEL Data", type="primary"):
-        st.rerun()
-
 def save_cache(obs_date: str, swe: float, source: str):
     payload = {
         "obs_date": obs_date,
@@ -116,32 +111,31 @@ def fetch_dungeness_snotel_live():
 
 obs_date, current_swe, source_name, fetch_err = fetch_dungeness_snotel_live()
 
-with col_status:
-    if not fetch_err and current_swe is not None:
-        save_cache(obs_date, current_swe, source_name)
-        st.success(f"Live data loaded via {source_name} — Data Date: {obs_date}")
+if not fetch_err and current_swe is not None:
+    save_cache(obs_date, current_swe, source_name)
+    st.success(f"Live data loaded via {source_name} — Data Date: {obs_date}")
+else:
+    cached = load_fresh_cache()
+    if cached:
+        obs_date, current_swe, c_src, c_time = cached
+        st.warning(
+            f"NRCS servers timed out ({fetch_err}). "
+            f"Using cached {c_src} reading from {c_time} (Data Date: {obs_date})."
+        )
+        obs_date = f"{obs_date} (cached)"
     else:
-        cached = load_fresh_cache()
-        if cached:
-            obs_date, current_swe, c_src, c_time = cached
-            st.warning(
-                f"NRCS servers timed out ({fetch_err}). "
-                f"Using cached {c_src} reading from {c_time} (Data Date: {obs_date})."
-            )
-            obs_date = f"{obs_date} (cached)"
-        else:
-            st.error(
-                f"Could not reach live USDA NRCS servers ({fetch_err}) "
-                "and no cached reading ≤ 1 day old is available."
-            )
-            obs_date = f"Unavailable ({today_iso})"
-            current_swe = 0.0
+        st.error(
+            f"Could not reach live USDA NRCS servers ({fetch_err}) "
+            "and no cached reading ≤ 1 day old is available."
+        )
+        obs_date = f"Unavailable ({today_iso})"
+        current_swe = 0.0
 
 avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
-st.subheader("Protect the Peninsula's Future")
+st.subheader("Protect the Peninsula's Future / LWV Water committee")
 st.caption(
     f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • "
     f"Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)"
@@ -258,7 +252,7 @@ html_template = """<!DOCTYPE html>
 
         <!-- Title & Dates -->
         <text x="480" y="34" text-anchor="middle" fill="#ffffff" font-size="24" font-weight="700" style="text-shadow: 0 2px 6px rgba(0,0,0,0.35);">2027 Snow Reservoir Condition — Dungeness River Basin</text>
-        <text x="480" y="57" text-anchor="middle" fill="#fde68a" font-size="16" font-weight="600" style="text-shadow: 0 1px 4px rgba(0,0,0,0.35);">Protect the Peninsula's Future</text>
+        <text x="480" y="57" text-anchor="middle" fill="#fde68a" font-size="16" font-weight="600" style="text-shadow: 0 1px 4px rgba(0,0,0,0.35);">Protect the Peninsula's Future / LWV Water committee</text>
         <text x="480" y="77" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="500">Accessed: __QUERY_DATE__ • SNOTEL #943 (DGSW1) Data Date: __OBS_DATE__ • Full Height = 35-Yr Avg</text>
 
         <!-- LAYER 1: Bottom Snowball (Solid, opaque, occludes background) -->
@@ -342,7 +336,7 @@ html_template = """<!DOCTYPE html>
           <text x="18" y="100" fill="#cbd5e1" font-size="11" font-weight="500">Data Date: __OBS_DATE__</text>
         </g>
 
-        <text x="942" y="544" text-anchor="end" fill="#475569" opacity="0.82" font-family="Georgia, 'Brush Script MT', cursive, serif" font-size="13" font-style="italic" font-weight="400">Created by Oracador</text>
+        <text x="942" y="544" text-anchor="end" fill="#475569" opacity="0.82" font-family="Georgia, 'Brush Script MT', cursive, serif" font-size="13" font-style="italic" font-weight="400">Created by Oracador — PPF / LWV Water committee</text>
         <g id="snowLayer"></g>
       </svg>
     </div>
@@ -384,73 +378,4 @@ html_template = """<!DOCTYPE html>
   ];
   const pctSlider = document.getElementById("pctSlider");
   const sliderVal = document.getElementById("sliderVal");
-  const badgePct = document.getElementById("badgePct");
-  const badgeSub = document.getElementById("badgeSub");
-  const snowLayer = document.getElementById("snowLayer");
-
-  function updateSnowman(pct) {
-    const clamped = Math.max(0, Math.min(100, Number(pct)));
-    const fillHeight = (clamped / 100) * FULL_HEIGHT;
-    const fillY = FEET_Y - fillHeight;
-    fillRects.forEach((r) => {
-      r.setAttribute("y", fillY.toFixed(1));
-      r.setAttribute("height", fillHeight.toFixed(1));
-    });
-    fillLines.forEach((ln) => {
-      ln.setAttribute("y1", fillY.toFixed(1));
-      ln.setAttribute("y2", fillY.toFixed(1));
-    });
-    sliderVal.textContent = Math.round(clamped) + "%";
-    badgePct.textContent = Math.round(clamped) + "%";
-    const swe = (clamped / 100) * AVG_SWE;
-    badgeSub.textContent = swe.toFixed(2) + " in. / " + AVG_SWE.toFixed(2) + " in. avg";
-    pctSlider.value = Math.round(clamped);
-  }
-
-  pctSlider.addEventListener("input", (e) => updateSnowman(e.target.value));
-  document.getElementById("btnLive").addEventListener("click", () => updateSnowman(LIVE_PCT));
-  document.querySelectorAll("button[data-pct]").forEach((btn) => {
-    btn.addEventListener("click", () => updateSnowman(btn.getAttribute("data-pct")));
-  });
-
-  let snowOn = true;
-  function buildSnow() {
-    snowLayer.innerHTML = "";
-    if (!snowOn) return;
-    for (let i = 0; i < 36; i++) {
-      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      c.setAttribute("cx", (Math.random() * 960).toFixed(1));
-      c.setAttribute("cy", (Math.random() * 540).toFixed(1));
-      c.setAttribute("r", (1.2 + Math.random() * 2.4).toFixed(1));
-      c.setAttribute("fill", "#ffffff");
-      c.setAttribute("opacity", (0.35 + Math.random() * 0.5).toFixed(2));
-      c.classList.add("snow-flake");
-      c.style.animationDuration = (6 + Math.random() * 8).toFixed(1) + "s";
-      c.style.animationDelay = (-Math.random() * 10).toFixed(1) + "s";
-      snowLayer.appendChild(c);
-    }
-  }
-
-  document.getElementById("btnSnow").addEventListener("click", () => {
-    snowOn = !snowOn;
-    buildSnow();
-  });
-
-  updateSnowman(LIVE_PCT);
-  buildSnow();
-</script>
-</body>
-</html>
-"""
-
-html_code = (
-    html_template
-    .replace("__QUERY_DATE__", query_date_str)
-    .replace("__OBS_DATE__", obs_date)
-    .replace("__PCT_INT__", f"{pct_of_avg:.0f}")
-    .replace("__LIVE_PCT__", f"{pct_of_avg:.2f}")
-    .replace("__CURRENT_SWE__", f"{current_swe:.2f}")
-    .replace("__AVG_SWE__", f"{avg_35yr:.2f}")
-)
-
-components.html(html_code, height=690, scrolling=False)
+  const badgePct
