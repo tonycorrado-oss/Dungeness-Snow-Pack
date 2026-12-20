@@ -1,154 +1,22 @@
-import json
-import re
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
 st.set_page_config(page_title="2027 Snow Reservoir Condition — Dungeness River Basin", layout="wide")
 
-CACHE_FILE = Path(__file__).parent / "snotel_cache.json"
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
-start_iso = (now_pt.replace(hour=0, minute=0) if now_pt else now_pt).strftime("%Y-%m-%d")
-
-def save_cache(obs_date, swe, snow_depth, source):
-    try:
-        CACHE_FILE.write_text(json.dumps({
-            "obs_date": obs_date, "swe": swe, "snow_depth": snow_depth,
-            "source": source, "fetched_at": now_pt.isoformat()
-        }), encoding="utf-8")
-    except Exception:
-        pass
-
-def load_any_cache():
-    try:
-        if not CACHE_FILE.exists():
-            return None
-        p = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        ft = datetime.fromisoformat(p["fetched_at"])
-        return (
-            p["obs_date"], float(p["swe"]),
-            float(p["snow_depth"]) if p.get("snow_depth") is not None else None,
-            p.get("source", "cache"), ft.strftime("%b %d, %I:%M %p PT")
-        )
-    except Exception:
-        return None
-
-def fetch_nwrfc(headers):
-    url = "https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1"
-    r = requests.get(url, headers=headers, timeout=(6, 20))
-    r.raise_for_status()
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text))
-    swe, depth, obs_dt = None, None, today_iso
-    matches = re.findall(r"(\d{4}-\d{2}-\d{2})\s+\d{2}:\d{2}\s+(-?\d+\.\d+)", text)
-    for dt, val in reversed(matches):
-        v = float(val)
-        if v >= 0 and v != 9999:
-            obs_dt, swe = dt, v
-            break
-    dm = re.search(r"Snow\s*Depth[^0-9\-]*(-?\d+(?:\.\d+)?)", text, re.IGNORECASE)
-    if dm and float(dm.group(1)) >= 0 and float(dm.group(1)) != 9999:
-        depth = float(dm.group(1))
-    if swe is None:
-        m = re.search(r"SWE[^0-9\-]*(-?\d+\.\d+)", text, re.IGNORECASE)
-        if m and float(m.group(1)) >= 0:
-            swe = float(m.group(1))
-    if swe is not None:
-        return obs_dt, swe, depth, "NOAA NWRFC (DGSW1)", None
-    raise ValueError("No valid SWE row found on NWRFC page")
-
-@st.cache_data(ttl=1800, show_spinner="Fetching latest SNOTEL #943 data...")
-def fetch_snotel():
-    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "application/json,text/csv,text/html,*/*"}
-    errs = []
-    # 1. USDA NRCS AWDB REST API — HOURLY (WTEQ + SNWD)
-    rest_url = (
-        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
-        f"?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY"
-        f"&beginDate={start_iso}&endDate={today_iso}"
-    )
-    try:
-        r = requests.get(rest_url, headers=headers, timeout=(6, 20))
-        if r.status_code != 200:
-            errs.append(f"REST HTTP {r.status_code}")
-        else:
-            payload = r.json()
-            swe_val, depth_val, obs_dt = None, None, None
-            if payload and isinstance(payload, list):
-                for blk in payload[0].get("data", []):
-                    el = blk.get("stationElement", {}).get("elementCode", "")
-                    for row in reversed(blk.get("values", [])):
-                        if row.get("value") is not None and row.get("date"):
-                            if el == "WTEQ" and swe_val is None:
-                                swe_val, obs_dt = float(row["value"]), row["date"][:16].replace("T", " ")
-                            elif el == "SNWD" and depth_val is None:
-                                depth_val = float(row["value"])
-                                if not obs_dt:
-                                    obs_dt = row["date"][:16].replace("T", " ")
-                            break
-            if swe_val is not None:
-                return obs_dt, swe_val, depth_val, "AWDB Hourly REST API", None
-    except Exception as e:
-        errs.append(f"REST: {e}")
-
-    # 2. USDA NRCS CSV (WTEQ + SNWD)
-    csv_url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-7,0/WTEQ::value,SNWD::value"
-    try:
-        r = requests.get(csv_url, headers=headers, timeout=(6, 20))
-        if r.status_code == 200:
-            lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
-            for ln in reversed(lines[1:]):
-                parts = ln.split(",")
-                if len(parts) >= 2 and parts[1].strip():
-                    swe_v = float(parts[1].strip())
-                    dep_v = float(parts[2].strip()) if len(parts) >= 3 and parts[2].strip() else None
-                    return parts[0].strip(), swe_v, dep_v, "NRCS CSV", None
-        else:
-            errs.append(f"CSV HTTP {r.status_code}")
-    except Exception as e:
-        errs.append(f"CSV: {e}")
-
-    # 3. NOAA NWRFC HTML fallback
-    try:
-        return fetch_nwrfc(headers)
-    except Exception as e:
-        errs.append(f"NWRFC: {e}")
-
-    return None, None, None, None, " | ".join(errs)
-
-if st.button("Refresh Live Data"):
-    fetch_snotel.clear()
-    st.rerun()
-
-obs_date, current_swe, current_depth, source_name, fetch_err = fetch_snotel()
-if not fetch_err and current_swe is not None:
-    save_cache(obs_date, current_swe, current_depth, source_name)
-    depth_msg = f" • Snow Depth: {current_depth:.0f} in." if current_depth is not None else ""
-    st.success(f"Live data loaded via {source_name} — Obs: {obs_date} • SWE: {current_swe:.2f} in.{depth_msg}")
-else:
-    cached = load_any_cache()
-    if cached:
-        obs_date, current_swe, current_depth, c_src, c_time = cached
-        st.warning(f"Live servers timed out ({fetch_err}). Showing last saved {c_src} reading from {c_time} (Obs: {obs_date}).")
-        obs_date = f"{obs_date} (cached)"
-    else:
-        st.warning(f"USDA NRCS & NWRFC servers timed out from Streamlit Cloud ({fetch_err}).")
-        obs_date, current_swe, current_depth = f"Unavailable ({today_iso})", 0.0, None
-
-depth_label = f"{current_depth:.0f} in." if current_depth is not None else "N/A"
+start_iso = (now_pt - timedelta(days=7)).strftime("%Y-%m-%d")
 avg_35yr = 1.80
-pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
 st.subheader("Protect the Peninsula's Future / LWV Water Committee")
 st.caption(
-    f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Obs: {obs_date} • "
-    f"SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. 35-yr avg on this day) • Snow Depth: {depth_label}"
+    f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) • "
+    f"Live data fetched directly by your browser • Baseline: {avg_35yr:.2f} in. SWE (35-Yr Avg on this day)"
 )
 
 html = f"""<!DOCTYPE html>
@@ -156,6 +24,9 @@ html = f"""<!DOCTYPE html>
 *{{box-sizing:border-box;margin:0;padding:0}}
 body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;display:flex;justify-content:center;padding:12px}}
 .card{{width:100%;max-width:960px;background:#fff;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.12);overflow:hidden;border:1px solid #e2e8f0}}
+.status{{padding:8px 16px;font-size:13px;font-weight:600;background:#e0f2fe;color:#0369a1;border-bottom:1px solid #bae6fd}}
+.status.ok{{background:#dcfce7;color:#166534;border-bottom-color:#bbf7d0}}
+.status.err{{background:#fef3c7;color:#92400e;border-bottom-color:#fde68a}}
 svg{{display:block;width:100%;height:auto;background:#1e3a5f}}
 .ctrl{{padding:16px 20px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-top:1px solid #e2e8f0}}
 .sgrp{{flex:1;min-width:220px}}
@@ -167,6 +38,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 @keyframes fall{{from{{transform:translateY(-20px)}}to{{transform:translateY(560px)}}}}
 </style></head><body>
 <div class="card">
+<div id="statusBar" class="status">Fetching live hourly SNOTEL #943 (DGSW1) data directly from USDA NRCS...</div>
 <svg viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a5f"/><stop offset="60%" stop-color="#4a7fa5"/><stop offset="100%" stop-color="#cfe2f3"/></linearGradient>
@@ -213,27 +85,29 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <g transform="translate(660,285)">
     <rect width="255" height="128" rx="12" fill="rgba(15,23,42,.85)" stroke="#38bdf8" stroke-width="1.5"/>
     <text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="600">CURRENT SNOWPACK (DGSW1)</text>
-    <text id="bPct" x="16" y="54" fill="#fff" font-size="28" font-weight="700">{pct_of_avg:.0f}%</text>
-    <text id="bSub" x="16" y="75" fill="#7dd3fc" font-size="13">SWE: {current_swe:.2f} in. / {avg_35yr:.2f} in. avg</text>
-    <text x="16" y="96" fill="#fde68a" font-size="13" font-weight="600">Snow Depth: {depth_label}</text>
-    <text x="16" y="115" fill="#cbd5e1" font-size="11">Obs: {obs_date}</text>
+    <text id="bPct" x="16" y="54" fill="#fff" font-size="28" font-weight="700">--%</text>
+    <text id="bSub" x="16" y="75" fill="#7dd3fc" font-size="13">SWE: -- / {avg_35yr:.2f} in. avg</text>
+    <text id="bDep" x="16" y="96" fill="#fde68a" font-size="13" font-weight="600">Snow Depth: --</text>
+    <text id="bObs" x="16" y="115" fill="#cbd5e1" font-size="11">Obs: Loading...</text>
   </g>
   <text x="942" y="528" text-anchor="end" fill="#475569" font-family="Georgia,serif" font-size="12" font-style="italic">Created by Oracador — PPF / LWV Water Committee</text>
   <g id="snowLayer"></g>
 </svg>
 <div class="ctrl">
-  <div class="sgrp"><label><span>Snowpack % of 35-Year Avg (on this day)</span><span id="sVal">{pct_of_avg:.0f}%</span></label><input id="sl" type="range" min="0" max="100" value="{pct_of_avg:.0f}"></div>
+  <div class="sgrp"><label><span>Snowpack % of 35-Year Avg (on this day)</span><span id="sVal">0%</span></label><input id="sl" type="range" min="0" max="100" value="0"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button id="bLive" class="pri">Live ({pct_of_avg:.0f}%)</button>
+    <button id="bLive" class="pri">Refresh Live</button>
     <button onclick="setPct(30)">30%</button><button onclick="setPct(60)">60%</button><button onclick="setPct(100)">100%</button>
     <button id="bSnow">Toggle Snow</button>
   </div>
 </div></div>
 <script>
-const FY=493, HT=128, FH=FY-HT, AVG={avg_35yr:.2f}, LIVE={pct_of_avg:.2f};
+const FY=493, HT=128, FH=FY-HT, AVG={avg_35yr:.2f};
+const API="https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY&beginDate={start_iso}&endDate={today_iso}";
 const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
-const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), bSub=document.getElementById('bSub'), sn=document.getElementById('snowLayer');
-let snowOn=true;
+const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), bSub=document.getElementById('bSub'), bDep=document.getElementById('bDep'), bObs=document.getElementById('bObs'), bar=document.getElementById('statusBar'), sn=document.getElementById('snowLayer');
+let snowOn=true, livePct=0;
+
 function setPct(p){{
   const c=Math.max(0,Math.min(100,p)), h=(c/100)*FH, y=FY-h;
   fs.forEach(r=>{{r.setAttribute('y',y);r.setAttribute('height',h);}});
@@ -241,6 +115,7 @@ function setPct(p){{
   sl.value=Math.round(c); sVal.textContent=Math.round(c)+'%'; bPct.textContent=Math.round(c)+'%';
   bSub.textContent='SWE: '+((c/100)*AVG).toFixed(2)+' in. / '+AVG.toFixed(2)+' in. avg';
 }}
+
 function drawSnow(){{
   sn.innerHTML=''; if(!snowOn)return;
   for(let i=0;i<36;i++){{
@@ -251,10 +126,45 @@ function drawSnow(){{
     sn.appendChild(c);
   }}
 }}
+
+async function loadLive(){{
+  bar.className='status'; bar.textContent='Fetching live hourly SNOTEL #943 (DGSW1) data directly from USDA NRCS...';
+  try{{
+    const res=await fetch(API);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const data=await res.json();
+    let swe=null, dep=null, dt=null;
+    const blocks=(data && data[0] && data[0].data) ? data[0].data : [];
+    for(const b of blocks){{
+      const code=(b.stationElement && b.stationElement.elementCode) || '';
+      const vals=b.values || [];
+      for(let i=vals.length-1;i>=0;i--){{
+        if(vals[i].value!==null && vals[i].value!==undefined && vals[i].date){{
+          if(code==='WTEQ' && swe===null){{ swe=parseFloat(vals[i].value); dt=vals[i].date.slice(0,16).replace('T',' '); }}
+          else if(code==='SNWD' && dep===null){{ dep=parseFloat(vals[i].value); if(!dt) dt=vals[i].date.slice(0,16).replace('T',' '); }}
+          break;
+        }}
+      }}
+    }}
+    if(swe===null) throw new Error('No recent SWE values returned');
+    livePct=Math.max(0,Math.min(100,(swe/AVG)*100));
+    setPct(livePct);
+    bDep.textContent='Snow Depth: '+(dep!==null ? Math.round(dep)+' in.' : 'N/A');
+    bObs.textContent='Obs: '+(dt || 'Unknown');
+    bar.className='status ok';
+    bar.textContent='Live USDA NRCS Hourly Data Loaded — Obs: '+dt+' • SWE: '+swe.toFixed(2)+' in. • Snow Depth: '+(dep!==null?Math.round(dep)+' in.':'N/A');
+  }}catch(e){{
+    bar.className='status err';
+    bar.textContent='Could not fetch directly in browser ('+e.message+'). Use the slider or check https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1';
+    bObs.textContent='Obs: Unavailable';
+  }}
+}}
+
 sl.oninput=e=>setPct(parseFloat(e.target.value));
-document.getElementById('bLive').onclick=()=>setPct(LIVE);
+document.getElementById('bLive').onclick=loadLive;
 document.getElementById('bSnow').onclick=()=>{{snowOn=!snowOn;drawSnow();}};
-setPct(LIVE); drawSnow();
+drawSnow();
+loadLive();
 </script></body></html>"""
 
-components.html(html, height=660, scrolling=False)
+components.html(html, height=700, scrolling=False)
