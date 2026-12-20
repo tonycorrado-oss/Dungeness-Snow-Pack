@@ -1,7 +1,7 @@
 import streamlit as st
 import streamlit.components.v1 as components
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 st.set_page_config(
@@ -9,49 +9,74 @@ st.set_page_config(
     layout="wide"
 )
 
+# Current access date/time in Pacific Time (recomputed on every open)
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
-query_key = now_pt.strftime("%Y-%m-%d")
+today_iso = now_pt.strftime("%Y-%m-%d")
+start_iso = (now_pt - timedelta(days=14)).strftime("%Y-%m-%d")
 
 col_btn, col_status = st.columns([1, 4])
 with col_btn:
     if st.button("Refresh SNOTEL Data", type="primary"):
-        st.cache_data.clear()
         st.rerun()
 
-@st.cache_data(ttl=600, show_spinner=False)
-def fetch_dungeness_snotel(date_key: str):
-    """Fetches latest Dungeness SNOTEL (#943) daily SWE CSV from USDA NRCS."""
-    url = (
+def fetch_dungeness_snotel_live():
+    """Fetches uncached live Dungeness SNOTEL (#943) daily SWE from two USDA NRCS endpoints."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; DungenessSnowApp/1.0)",
+        "Accept": "application/json,text/csv,text/plain,*/*",
+    }
+    errors = []
+
+    # Primary: USDA NRCS AWDB REST API (fast, reliable JSON)
+    rest_url = (
+        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
+        f"?stationTriplets=943:WA:SNTL&elements=WTEQ&duration=DAILY"
+        f"&beginDate={start_iso}&endDate={today_iso}"
+    )
+    try:
+        r = requests.get(rest_url, headers=headers, timeout=(4, 8))
+        r.raise_for_status()
+        payload = r.json()
+        if payload and isinstance(payload, list):
+            data_blocks = payload[0].get("data", [])
+            if data_blocks:
+                values = data_blocks[0].get("values", [])
+                for row in reversed(values):
+                    val = row.get("value")
+                    dt = row.get("date")
+                    if val is not None and dt:
+                        return dt[:10], float(val), "AWDB REST API", None
+    except Exception as exc:
+        errors.append(f"REST API: {exc}")
+
+    # Secondary: USDA NRCS reportGenerator CSV
+    csv_url = (
         "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/"
         "customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-14,0/WTEQ::value"
     )
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; DungenessSnowApp/1.0)",
-        "Accept": "text/csv,text/plain,*/*",
-    }
     try:
-        # Short connect/read timeout so the snowman graphic always loads promptly
-        r = requests.get(url, headers=headers, timeout=(3, 5))
+        r = requests.get(csv_url, headers=headers, timeout=(4, 8))
         r.raise_for_status()
         lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
         for ln in reversed(lines[1:]):
             parts = ln.split(",")
             if len(parts) >= 2 and parts[1].strip():
-                return parts[0].strip(), float(parts[1].strip()), None
-        return None, None, "No numeric SWE values found in the last 14 days."
+                return parts[0].strip(), float(parts[1].strip()), "NRCS CSV", None
     except Exception as exc:
-        return None, None, str(exc)
+        errors.append(f"CSV: {exc}")
 
-obs_date, current_swe, fetch_err = fetch_dungeness_snotel(query_key)
+    return None, None, None, " | ".join(errors)
+
+obs_date, current_swe, source_name, fetch_err = fetch_dungeness_snotel_live()
 
 with col_status:
-    if fetch_err:
-        st.warning(f"NRCS endpoint unavailable ({fetch_err}) — showing fallback reading.")
-        obs_date = "2026-12-07 (fallback)"
-        current_swe = 0.20
+    if fetch_err or current_swe is None:
+        st.error(f"Could not reach live USDA NRCS servers ({fetch_err}).")
+        obs_date = f"Unavailable ({today_iso})"
+        current_swe = 0.0
     else:
-        st.success(f"Live reading loaded from USDA NRCS (Data Date: {obs_date})")
+        st.success(f"Live data loaded via {source_name} — Data Date: {obs_date}")
 
 avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
@@ -176,10 +201,14 @@ html_template = """<!DOCTYPE html>
             <stop offset="0%" stop-color="#dde8f0"/>
             <stop offset="100%" stop-color="#b6cad8"/>
           </linearGradient>
+          <path id="ballBottom" d="M 480,324 C 522,322 556,342 567,378 C 577,406 575,442 558,468 C 541,493 513,505 480,505 C 446,506 416,492 400,466 C 384,440 383,404 394,376 C 406,343 438,325 480,324 Z"/>
+          <path id="ballMiddle" d="M 480,217 C 514,216 540,234 547,261 C 553,286 547,315 531,334 C 516,350 499,353 480,353 C 459,353 441,347 427,331 C 412,312 408,284 415,259 C 422,233 448,218 480,217 Z"/>
+          <path id="ballHead" d="M 480,127 C 505,126 525,141 528,164 C 531,185 524,206 508,217 C 498,223 490,224 480,224 C 468,224 457,221 448,214 C 433,203 428,182 433,162 C 437,141 456,128 480,127 Z"/>
+
           <clipPath id="snowmanClip">
-            <circle cx="480" cy="415" r="90"/>
-            <circle cx="480" cy="285" r="68"/>
-            <circle cx="480" cy="175" r="48"/>
+            <use href="#ballBottom"/>
+            <use href="#ballMiddle"/>
+            <use href="#ballHead"/>
           </clipPath>
         </defs>
 
@@ -214,13 +243,18 @@ html_template = """<!DOCTYPE html>
         <g clip-path="url(#snowmanClip)">
           <rect x="360" y="120" width="240" height="390" fill="#d1d5db"/>
           <rect id="snowFillRect" x="360" y="505" width="240" height="0" fill="#ffffff"/>
+          <path d="M 412,452 Q 445,482 492,486" fill="none" stroke="#94a3b8" stroke-width="2" opacity="0.28" stroke-linecap="round"/>
+          <path d="M 526,386 Q 554,414 544,448" fill="none" stroke="#94a3b8" stroke-width="1.8" opacity="0.25" stroke-linecap="round"/>
+          <path d="M 429,308 Q 456,334 494,337" fill="none" stroke="#94a3b8" stroke-width="1.8" opacity="0.26" stroke-linecap="round"/>
+          <path d="M 516,258 Q 533,279 525,305" fill="none" stroke="#94a3b8" stroke-width="1.6" opacity="0.24" stroke-linecap="round"/>
+          <path d="M 446,196 Q 464,212 490,213" fill="none" stroke="#94a3b8" stroke-width="1.5" opacity="0.25" stroke-linecap="round"/>
           <line id="fillLine" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
         </g>
 
-        <g fill="none" stroke="#334155" stroke-width="3.5">
-          <circle cx="480" cy="415" r="90"/>
-          <circle cx="480" cy="285" r="68"/>
-          <circle cx="480" cy="175" r="48"/>
+        <g fill="none" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+          <use href="#ballBottom"/>
+          <use href="#ballMiddle"/>
+          <use href="#ballHead"/>
         </g>
 
         <g stroke="#5c4033" stroke-width="6" stroke-linecap="round">
