@@ -174,13 +174,14 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   </defs>
   <rect width="960" height="540" fill="url(#sky)"/>
   <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
-  <!-- Mountain background extended to bottom so left gauge stays readable -->
-  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,540 0,540" fill="#334155"/>
+  <!-- Solid dark slate band from y=380 to bottom (y=540) guarantees full contrast -->
+  <rect x="0" y="380" width="960" height="160" fill="#334155"/>
+  <!-- Mountain peaks sitting seamlessly on top of the solid slate band -->
+  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,380 0,380" fill="#334155"/>
   <polygon points="140,240 106,274 128,269 144,282 162,269 178,266" fill="#f8fafc"/>
   <polygon points="380,180 330,231 362,222 380,240 404,220 426,227" fill="#f8fafc"/>
   <polygon points="620,160 562,218 594,206 618,229 648,204 678,214" fill="#f8fafc"/>
   <polygon points="960,210 905,248 935,242 960,260" fill="#f8fafc"/>
-  <!-- Subtle shadow ellipse right beneath the snowman -->
   <ellipse cx="480" cy="495" rx="112" ry="14" fill="#0f172a" opacity=".45"/>
   <text x="480" y="34" text-anchor="middle" fill="#fff" font-size="22" font-weight="700">2027 Snow Reservoir Condition — Dungeness River Basin</text>
   <text x="480" y="56" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="600">Protect the Peninsula's Future / LWV Water Committee</text>
