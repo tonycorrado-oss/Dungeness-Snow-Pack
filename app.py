@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -11,11 +11,10 @@ import streamlit.components.v1 as components
 st.set_page_config(page_title="2027 Snow Reservoir Condition — Dungeness River Basin", layout="wide")
 
 CACHE_FILE = Path(__file__).parent / "snotel_cache.json"
-MAX_CACHE_AGE = timedelta(days=1)
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
-start_iso = (now_pt - timedelta(days=7)).strftime("%Y-%m-%d")
+start_iso = (now_pt.replace(hour=0, minute=0) if now_pt else now_pt).strftime("%Y-%m-%d")
 
 def save_cache(obs_date, swe, snow_depth, source):
     try:
@@ -26,25 +25,23 @@ def save_cache(obs_date, swe, snow_depth, source):
     except Exception:
         pass
 
-def load_fresh_cache():
+def load_any_cache():
     try:
         if not CACHE_FILE.exists():
             return None
         p = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
         ft = datetime.fromisoformat(p["fetched_at"])
-        if now_pt - ft <= MAX_CACHE_AGE:
-            return (
-                p["obs_date"], float(p["swe"]),
-                float(p["snow_depth"]) if p.get("snow_depth") is not None else None,
-                p.get("source", "cache"), ft.strftime("%b %d, %I:%M %p PT")
-            )
+        return (
+            p["obs_date"], float(p["swe"]),
+            float(p["snow_depth"]) if p.get("snow_depth") is not None else None,
+            p.get("source", "cache"), ft.strftime("%b %d, %I:%M %p PT")
+        )
     except Exception:
         return None
-    return None
 
 def fetch_nwrfc(headers):
     url = "https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1"
-    r = requests.get(url, headers=headers, timeout=(4, 6))
+    r = requests.get(url, headers=headers, timeout=(6, 20))
     r.raise_for_status()
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text))
     swe, depth, obs_dt = None, None, today_iso
@@ -65,7 +62,7 @@ def fetch_nwrfc(headers):
         return obs_dt, swe, depth, "NOAA NWRFC (DGSW1)", None
     raise ValueError("No valid SWE row found on NWRFC page")
 
-@st.cache_data(ttl=900, show_spinner="Fetching latest SNOTEL #943 data...")
+@st.cache_data(ttl=1800, show_spinner="Fetching latest SNOTEL #943 data...")
 def fetch_snotel():
     headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "application/json,text/csv,text/html,*/*"}
     errs = []
@@ -76,7 +73,7 @@ def fetch_snotel():
         f"&beginDate={start_iso}&endDate={today_iso}"
     )
     try:
-        r = requests.get(rest_url, headers=headers, timeout=(4, 6))
+        r = requests.get(rest_url, headers=headers, timeout=(6, 20))
         if r.status_code != 200:
             errs.append(f"REST HTTP {r.status_code}")
         else:
@@ -102,7 +99,7 @@ def fetch_snotel():
     # 2. USDA NRCS CSV (WTEQ + SNWD)
     csv_url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-7,0/WTEQ::value,SNWD::value"
     try:
-        r = requests.get(csv_url, headers=headers, timeout=(4, 6))
+        r = requests.get(csv_url, headers=headers, timeout=(6, 20))
         if r.status_code == 200:
             lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
             for ln in reversed(lines[1:]):
@@ -126,11 +123,6 @@ def fetch_snotel():
 
 if st.button("Refresh Live Data"):
     fetch_snotel.clear()
-    if CACHE_FILE.exists():
-        try:
-            CACHE_FILE.unlink()
-        except Exception:
-            pass
     st.rerun()
 
 obs_date, current_swe, current_depth, source_name, fetch_err = fetch_snotel()
@@ -139,13 +131,13 @@ if not fetch_err and current_swe is not None:
     depth_msg = f" • Snow Depth: {current_depth:.0f} in." if current_depth is not None else ""
     st.success(f"Live data loaded via {source_name} — Obs: {obs_date} • SWE: {current_swe:.2f} in.{depth_msg}")
 else:
-    cached = load_fresh_cache()
+    cached = load_any_cache()
     if cached:
         obs_date, current_swe, current_depth, c_src, c_time = cached
-        st.warning(f"Live servers timed out ({fetch_err}). Using cached {c_src} from {c_time} (Obs: {obs_date}).")
+        st.warning(f"Live servers timed out ({fetch_err}). Showing last saved {c_src} reading from {c_time} (Obs: {obs_date}).")
         obs_date = f"{obs_date} (cached)"
     else:
-        st.error(f"Could not reach USDA NRCS or NWRFC servers ({fetch_err}) and no fresh cache available.")
+        st.warning(f"USDA NRCS & NWRFC servers timed out from Streamlit Cloud ({fetch_err}).")
         obs_date, current_swe, current_depth = f"Unavailable ({today_iso})", 0.0, None
 
 depth_label = f"{current_depth:.0f} in." if current_depth is not None else "N/A"
