@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -8,15 +8,13 @@ st.set_page_config(page_title="2027 Snow Reservoir Condition — Dungeness River
 
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
-today_iso = now_pt.strftime("%Y-%m-%d")
-start_iso = (now_pt - timedelta(days=3)).strftime("%Y-%m-%d")
 avg_35yr = 1.80
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
 st.subheader("Protect the Peninsula's Future / LWV Water Committee")
 st.caption(
     f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) • "
-    f"Live data fetched directly by your browser • Baseline: {avg_35yr:.2f} in. SWE (35-Yr Avg on this day)"
+    f"Live -48h hourly feed fetched directly by your browser • Baseline: {avg_35yr:.2f} in. SWE (35-Yr Avg on this day)"
 )
 
 html = f"""<!DOCTYPE html>
@@ -38,7 +36,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 @keyframes fall{{from{{transform:translateY(-20px)}}to{{transform:translateY(560px)}}}}
 </style></head><body>
 <div class="card">
-<div id="statusBar" class="status">Fetching live hourly SNOTEL #943 (DGSW1) data directly from USDA NRCS...</div>
+<div id="statusBar" class="status">Fetching latest hourly SNOTEL #943 (DGSW1) data from USDA NRCS...</div>
 <svg viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a5f"/><stop offset="60%" stop-color="#4a7fa5"/><stop offset="100%" stop-color="#cfe2f3"/></linearGradient>
@@ -103,7 +101,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 </div></div>
 <script>
 const FY=493, HT=128, FH=FY-HT, AVG={avg_35yr:.2f};
-const BASE_API="https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY&beginDate={start_iso}&endDate={today_iso}";
+const CSV_URL="https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/hourly/943:WA:SNTL%7Cid=%22%22%7Cname/-48,0/WTEQ::value,SNWD::value";
 const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
 const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), bSub=document.getElementById('bSub'), bDep=document.getElementById('bDep'), bObs=document.getElementById('bObs'), bar=document.getElementById('statusBar'), sn=document.getElementById('snowLayer');
 let snowOn=true;
@@ -127,43 +125,33 @@ function drawSnow(){{
   }}
 }}
 
-function latestValid(vals){{
-  let best=null;
-  for(const row of vals){{
-    if(row.value!==null && row.value!==undefined && row.date){{
-      if(!best || row.date > best.date) best=row;
-    }}
-  }}
-  return best;
-}}
-
 async function loadLive(){{
-  bar.className='status'; bar.textContent='Fetching newest hourly SNOTEL #943 (DGSW1) reading...';
+  bar.className='status'; bar.textContent='Fetching latest -48h hourly SNOTEL #943 CSV from USDA NRCS...';
   try{{
-    const res=await fetch(BASE_API + '&_t=' + Date.now(), {{cache:'no-store'}});
+    const res=await fetch(CSV_URL + '?_t=' + Date.now(), {{cache:'no-store'}});
     if(!res.ok) throw new Error('HTTP '+res.status);
-    const data=await res.json();
-    let sweRow=null, depRow=null;
-    const blocks=(data && data[0] && data[0].data) ? data[0].data : [];
-    for(const b of blocks){{
-      const code=(b.stationElement && b.stationElement.elementCode) || '';
-      const row=latestValid(b.values || []);
-      if(code==='WTEQ') sweRow=row;
-      if(code==='SNWD') depRow=row;
+    const txt=await res.text();
+    const lines=txt.split(/\r?\n/).map(l=>l.trim()).filter(l=>l && !l.startsWith('#'));
+    let dt=null, swe=null, dep=null;
+    for(let i=lines.length-1;i>=1;i--){{
+      const parts=lines[i].split(',');
+      if(parts.length>=2 && parts[1].trim()!==''){{
+        dt=parts[0].trim();
+        swe=parseFloat(parts[1].trim());
+        dep=(parts.length>=3 && parts[2].trim()!=='') ? parseFloat(parts[2].trim()) : null;
+        break;
+      }}
     }}
-    if(!sweRow) throw new Error('No recent SWE values returned');
-    const swe=parseFloat(sweRow.value);
-    const dep=depRow ? parseFloat(depRow.value) : null;
-    const dt=sweRow.date.slice(0,16).replace('T',' ');
+    if(swe===null || isNaN(swe)) throw new Error('No numeric SWE rows found');
     const pct=Math.max(0,Math.min(100,(swe/AVG)*100));
     setPct(pct);
-    bDep.textContent='Snow Depth: '+(dep!==null ? Math.round(dep)+' in.' : 'N/A');
+    bDep.textContent='Snow Depth: '+(dep!==null && !isNaN(dep) ? Math.round(dep)+' in.' : 'N/A');
     bObs.textContent='Obs: '+dt;
     bar.className='status ok';
-    bar.textContent='Live USDA NRCS Hourly Data — Obs: '+dt+' • SWE: '+swe.toFixed(2)+' in. • Snow Depth: '+(dep!==null?Math.round(dep)+' in.':'N/A');
+    bar.textContent='Live USDA NRCS (-48h Hourly CSV) — Obs: '+dt+' • SWE: '+swe.toFixed(2)+' in. • Snow Depth: '+(dep!==null&&!isNaN(dep)?Math.round(dep)+' in.':'N/A');
   }}catch(e){{
     bar.className='status err';
-    bar.textContent='Could not fetch directly ('+e.message+'). Check https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1';
+    bar.textContent='Browser blocked/failed CSV ('+e.message+'). Open the link in caption or use slider.';
     bObs.textContent='Obs: Unavailable';
   }}
 }}
