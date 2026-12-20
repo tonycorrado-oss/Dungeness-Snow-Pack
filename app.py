@@ -174,25 +174,26 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   </defs>
   <rect width="960" height="540" fill="url(#sky)"/>
   <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
-  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,460 0,460" fill="#334155"/>
+  <!-- Mountain background extended to bottom so left gauge stays readable -->
+  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,540 0,540" fill="#334155"/>
   <polygon points="140,240 106,274 128,269 144,282 162,269 178,266" fill="#f8fafc"/>
   <polygon points="380,180 330,231 362,222 380,240 404,220 426,227" fill="#f8fafc"/>
   <polygon points="620,160 562,218 594,206 618,229 648,204 678,214" fill="#f8fafc"/>
   <polygon points="960,210 905,248 935,242 960,260" fill="#f8fafc"/>
-  <path d="M0,435 Q240,415 480,438 T960,430 L960,540 L0,540 Z" fill="#dde8f0"/>
-  <ellipse cx="480" cy="493" rx="102" ry="14" fill="#64748b" opacity=".28"/>
+  <!-- Subtle shadow ellipse right beneath the snowman -->
+  <ellipse cx="480" cy="495" rx="112" ry="14" fill="#0f172a" opacity=".45"/>
   <text x="480" y="34" text-anchor="middle" fill="#fff" font-size="22" font-weight="700">2027 Snow Reservoir Condition — Dungeness River Basin</text>
   <text x="480" y="56" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="600">Protect the Peninsula's Future / LWV Water Committee</text>
   <text x="480" y="75" text-anchor="middle" fill="#e2e8f0" font-size="12">Accessed: {query_date_str} • SNOTEL #943 (DGSW1) • Full Height = {avg_35yr:.2f} in. SWE (35-Yr Avg on this day)</text>
 
-  <use href="#bB" fill="#d1d5db"/><g clip-path="url(#cB)"><rect id="fB" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lB" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bB" fill="none" stroke="#334155" stroke-width="3"/>
-  <use href="#bM" fill="#d1d5db"/><g clip-path="url(#cM)"><rect id="fM" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lM" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bM" fill="none" stroke="#334155" stroke-width="3"/>
+  <use href="#bB" fill="#d1d5db"/><g clip-path="url(#cB)"><rect id="fB" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lB" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bB" fill="none" stroke="#1e293b" stroke-width="3"/>
+  <use href="#bM" fill="#d1d5db"/><g clip-path="url(#cM)"><rect id="fM" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lM" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bM" fill="none" stroke="#1e293b" stroke-width="3"/>
   <g stroke="#5c4033" stroke-width="6" stroke-linecap="round">
     <line x1="418" y1="270" x2="345" y2="225"/><line x1="368" y1="239" x2="352" y2="206" stroke-width="4"/><line x1="358" y1="233" x2="334" y2="236" stroke-width="3.5"/>
     <line x1="542" y1="270" x2="615" y2="225"/><line x1="592" y1="239" x2="608" y2="206" stroke-width="4"/><line x1="602" y1="233" x2="626" y2="236" stroke-width="3.5"/>
   </g>
   <circle cx="480" cy="262" r="6" fill="#1e293b"/><circle cx="480" cy="288" r="6" fill="#1e293b"/><circle cx="480" cy="314" r="6" fill="#1e293b"/>
-  <use href="#bH" fill="#d1d5db"/><g clip-path="url(#cH)"><rect id="fH" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lH" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bH" fill="none" stroke="#334155" stroke-width="3"/>
+  <use href="#bH" fill="#d1d5db"/><g clip-path="url(#cH)"><rect id="fH" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lH" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bH" fill="none" stroke="#1e293b" stroke-width="3"/>
   <path d="M432,213 Q480,232 528,213 L532,228 Q480,247 428,228 Z" fill="#b91c1c"/><path d="M510,224 L526,284 L502,288 L492,228 Z" fill="#dc2626"/>
   <circle cx="465" cy="162" r="4.5" fill="#0f172a"/><circle cx="495" cy="162" r="4.5" fill="#0f172a"/>
   <polygon points="480,172 522,180 480,184" fill="#f97316"/>
@@ -217,7 +218,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
     <text x="16" y="96" fill="#fde68a" font-size="13" font-weight="600">Snow Depth: {depth_label}</text>
     <text x="16" y="115" fill="#cbd5e1" font-size="11">Obs: {obs_date}</text>
   </g>
-  <text x="942" y="528" text-anchor="end" fill="#475569" font-family="Georgia,serif" font-size="12" font-style="italic">Created by Oracador — PPF / LWV Water Committee</text>
+  <text x="942" y="528" text-anchor="end" fill="#cbd5e1" font-family="Georgia,serif" font-size="12" font-style="italic">Created by Oracador — PPF / LWV Water Committee</text>
   <g id="snowLayer"></g>
 </svg>
 <div class="ctrl">
