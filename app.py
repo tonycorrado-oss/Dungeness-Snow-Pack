@@ -1,3 +1,4 @@
+import concurrent.futures
 import json
 import re
 from datetime import datetime, timedelta
@@ -14,7 +15,11 @@ CACHE_FILE = Path(__file__).parent / "snotel_cache.json"
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
-start_iso = (now_pt - timedelta(days=7)).strftime("%Y-%m-%d")
+start_iso = (now_pt - timedelta(days=3)).strftime("%Y-%m-%d")
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "application/json,text/csv,text/html,*/*",
+}
 
 def save_cache(obs_date, swe, snow_depth, source):
     try:
@@ -39,9 +44,49 @@ def load_any_cache():
     except Exception:
         return None
 
-def fetch_nwrfc(headers):
+def try_csv():
+    url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/hourly/943:WA:SNTL%7Cid=%22%22%7Cname/-48,0/WTEQ::value,SNWD::value"
+    r = requests.get(url, headers=HEADERS, timeout=(6, 18))
+    r.raise_for_status()
+    lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
+    for ln in reversed(lines[1:]):
+        parts = ln.split(",")
+        if len(parts) >= 2 and parts[1].strip():
+            swe_v = float(parts[1].strip())
+            dep_v = float(parts[2].strip()) if len(parts) >= 3 and parts[2].strip() else None
+            return (parts[0].strip(), swe_v, dep_v, "NRCS Hourly CSV (-48h)")
+    raise ValueError("No valid CSV rows")
+
+def try_rest():
+    url = (
+        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
+        f"?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY"
+        f"&beginDate={start_iso}&endDate={today_iso}"
+    )
+    r = requests.get(url, headers=HEADERS, timeout=(6, 18))
+    r.raise_for_status()
+    payload = r.json()
+    swe_row, dep_row = None, None
+    if payload and isinstance(payload, list):
+        for blk in payload[0].get("data", []):
+            el = blk.get("stationElement", {}).get("elementCode", "")
+            best = None
+            for row in blk.get("values", []):
+                if row.get("value") is not None and row.get("date"):
+                    if best is None or row["date"] > best["date"]:
+                        best = row
+            if el == "WTEQ":
+                swe_row = best
+            elif el == "SNWD":
+                dep_row = best
+    if swe_row:
+        obs = swe_row["date"][:16].replace("T", " ")
+        return (obs, float(swe_row["value"]), float(dep_row["value"]) if dep_row else None, "AWDB Hourly REST API")
+    raise ValueError("No valid REST rows")
+
+def try_nwrfc():
     url = "https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1"
-    r = requests.get(url, headers=headers, timeout=(6, 20))
+    r = requests.get(url, headers=HEADERS, timeout=(6, 18))
     r.raise_for_status()
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text))
     swe, depth, obs_dt = None, None, today_iso
@@ -59,73 +104,32 @@ def fetch_nwrfc(headers):
         if m and float(m.group(1)) >= 0:
             swe = float(m.group(1))
     if swe is not None:
-        return obs_dt, swe, depth, "NOAA NWRFC (DGSW1)", None
-    raise ValueError("No valid SWE row found on NWRFC page")
+        return (obs_dt, swe, depth, "NOAA NWRFC (DGSW1)")
+    raise ValueError("No valid NWRFC rows")
 
-@st.cache_data(ttl=1800, show_spinner="Fetching latest SNOTEL #943 data...")
-def fetch_snotel():
-    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "application/json,text/csv,text/html,*/*"}
-    errs = []
-    # 1. USDA NRCS AWDB REST API — HOURLY (WTEQ + SNWD)
-    rest_url = (
-        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
-        f"?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY"
-        f"&beginDate={start_iso}&endDate={today_iso}"
-    )
-    try:
-        r = requests.get(rest_url, headers=headers, timeout=(6, 20))
-        if r.status_code != 200:
-            errs.append(f"REST HTTP {r.status_code}")
-        else:
-            payload = r.json()
-            swe_val, depth_val, obs_dt = None, None, None
-            if payload and isinstance(payload, list):
-                for blk in payload[0].get("data", []):
-                    el = blk.get("stationElement", {}).get("elementCode", "")
-                    for row in reversed(blk.get("values", [])):
-                        if row.get("value") is not None and row.get("date"):
-                            if el == "WTEQ" and swe_val is None:
-                                swe_val, obs_dt = float(row["value"]), row["date"][:16].replace("T", " ")
-                            elif el == "SNWD" and depth_val is None:
-                                depth_val = float(row["value"])
-                                if not obs_dt:
-                                    obs_dt = row["date"][:16].replace("T", " ")
-                            break
-            if swe_val is not None:
-                return obs_dt, swe_val, depth_val, "AWDB Hourly REST API", None
-    except Exception as e:
-        errs.append(f"REST: {e}")
-
-    # 2. USDA NRCS CSV (WTEQ + SNWD)
-    csv_url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/hourly/943:WA:SNTL%7Cid=%22%22%7Cname/-48,0/WTEQ::value,SNWD::value"
-    try:
-        r = requests.get(csv_url, headers=headers, timeout=(6, 20))
-        if r.status_code == 200:
-            lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
-            for ln in reversed(lines[1:]):
-                parts = ln.split(",")
-                if len(parts) >= 2 and parts[1].strip():
-                    swe_v = float(parts[1].strip())
-                    dep_v = float(parts[2].strip()) if len(parts) >= 3 and parts[2].strip() else None
-                    return parts[0].strip(), swe_v, dep_v, "NRCS Hourly CSV (-48h)", None
-        else:
-            errs.append(f"CSV HTTP {r.status_code}")
-    except Exception as e:
-        errs.append(f"CSV: {e}")
-
-    # 3. NOAA NWRFC HTML fallback
-    try:
-        return fetch_nwrfc(headers)
-    except Exception as e:
-        errs.append(f"NWRFC: {e}")
-
+@st.cache_data(ttl=900, show_spinner="Querying USDA NRCS & NOAA NWRFC in parallel...")
+def fetch_snotel_parallel():
+    results, errs = [], []
+    funcs = [("CSV", try_csv), ("REST", try_rest), ("NWRFC", try_nwrfc)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        fut_map = {ex.submit(fn): name for name, fn in funcs}
+        for fut in concurrent.futures.as_completed(fut_map):
+            name = fut_map[fut]
+            try:
+                results.append(fut.result())
+            except Exception as e:
+                errs.append(f"{name}: {e}")
+    if results:
+        # Pick whichever source returned the newest observation timestamp
+        results.sort(key=lambda x: x[0], reverse=True)
+        return results[0] + (None,)
     return None, None, None, None, " | ".join(errs)
 
 if st.button("Refresh Live Data"):
-    fetch_snotel.clear()
+    fetch_snotel_parallel.clear()
     st.rerun()
 
-obs_date, current_swe, current_depth, source_name, fetch_err = fetch_snotel()
+obs_date, current_swe, current_depth, source_name, fetch_err = fetch_snotel_parallel()
 if not fetch_err and current_swe is not None:
     save_cache(obs_date, current_swe, current_depth, source_name)
     depth_msg = f" • Snow Depth: {current_depth:.0f} in." if current_depth is not None else ""
@@ -174,9 +178,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   </defs>
   <rect width="960" height="540" fill="url(#sky)"/>
   <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
-  <!-- Solid dark slate band from y=380 to bottom (y=540) guarantees full contrast -->
   <rect x="0" y="380" width="960" height="160" fill="#334155"/>
-  <!-- Mountain peaks sitting seamlessly on top of the solid slate band -->
   <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,380 0,380" fill="#334155"/>
   <polygon points="140,240 106,274 128,269 144,282 162,269 178,266" fill="#f8fafc"/>
   <polygon points="380,180 330,231 362,222 380,240 404,220 426,227" fill="#f8fafc"/>
