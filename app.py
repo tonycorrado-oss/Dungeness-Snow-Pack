@@ -9,7 +9,7 @@ st.set_page_config(page_title="2027 Snow Reservoir Condition — Dungeness River
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
-start_iso = (now_pt - timedelta(days=7)).strftime("%Y-%m-%d")
+start_iso = (now_pt - timedelta(days=3)).strftime("%Y-%m-%d")
 avg_35yr = 1.80
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
@@ -103,10 +103,10 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 </div></div>
 <script>
 const FY=493, HT=128, FH=FY-HT, AVG={avg_35yr:.2f};
-const API="https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY&beginDate={start_iso}&endDate={today_iso}";
+const BASE_API="https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ,SNWD&duration=HOURLY&beginDate={start_iso}&endDate={today_iso}";
 const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
 const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), bSub=document.getElementById('bSub'), bDep=document.getElementById('bDep'), bObs=document.getElementById('bObs'), bar=document.getElementById('statusBar'), sn=document.getElementById('snowLayer');
-let snowOn=true, livePct=0;
+let snowOn=true;
 
 function setPct(p){{
   const c=Math.max(0,Math.min(100,p)), h=(c/100)*FH, y=FY-h;
@@ -127,35 +127,43 @@ function drawSnow(){{
   }}
 }}
 
+function latestValid(vals){{
+  let best=null;
+  for(const row of vals){{
+    if(row.value!==null && row.value!==undefined && row.date){{
+      if(!best || row.date > best.date) best=row;
+    }}
+  }}
+  return best;
+}}
+
 async function loadLive(){{
-  bar.className='status'; bar.textContent='Fetching live hourly SNOTEL #943 (DGSW1) data directly from USDA NRCS...';
+  bar.className='status'; bar.textContent='Fetching newest hourly SNOTEL #943 (DGSW1) reading...';
   try{{
-    const res=await fetch(API);
+    const res=await fetch(BASE_API + '&_t=' + Date.now(), {{cache:'no-store'}});
     if(!res.ok) throw new Error('HTTP '+res.status);
     const data=await res.json();
-    let swe=null, dep=null, dt=null;
+    let sweRow=null, depRow=null;
     const blocks=(data && data[0] && data[0].data) ? data[0].data : [];
     for(const b of blocks){{
       const code=(b.stationElement && b.stationElement.elementCode) || '';
-      const vals=b.values || [];
-      for(let i=vals.length-1;i>=0;i--){{
-        if(vals[i].value!==null && vals[i].value!==undefined && vals[i].date){{
-          if(code==='WTEQ' && swe===null){{ swe=parseFloat(vals[i].value); dt=vals[i].date.slice(0,16).replace('T',' '); }}
-          else if(code==='SNWD' && dep===null){{ dep=parseFloat(vals[i].value); if(!dt) dt=vals[i].date.slice(0,16).replace('T',' '); }}
-          break;
-        }}
-      }}
+      const row=latestValid(b.values || []);
+      if(code==='WTEQ') sweRow=row;
+      if(code==='SNWD') depRow=row;
     }}
-    if(swe===null) throw new Error('No recent SWE values returned');
-    livePct=Math.max(0,Math.min(100,(swe/AVG)*100));
-    setPct(livePct);
+    if(!sweRow) throw new Error('No recent SWE values returned');
+    const swe=parseFloat(sweRow.value);
+    const dep=depRow ? parseFloat(depRow.value) : null;
+    const dt=sweRow.date.slice(0,16).replace('T',' ');
+    const pct=Math.max(0,Math.min(100,(swe/AVG)*100));
+    setPct(pct);
     bDep.textContent='Snow Depth: '+(dep!==null ? Math.round(dep)+' in.' : 'N/A');
-    bObs.textContent='Obs: '+(dt || 'Unknown');
+    bObs.textContent='Obs: '+dt;
     bar.className='status ok';
-    bar.textContent='Live USDA NRCS Hourly Data Loaded — Obs: '+dt+' • SWE: '+swe.toFixed(2)+' in. • Snow Depth: '+(dep!==null?Math.round(dep)+' in.':'N/A');
+    bar.textContent='Live USDA NRCS Hourly Data — Obs: '+dt+' • SWE: '+swe.toFixed(2)+' in. • Snow Depth: '+(dep!==null?Math.round(dep)+' in.':'N/A');
   }}catch(e){{
     bar.className='status err';
-    bar.textContent='Could not fetch directly in browser ('+e.message+'). Use the slider or check https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1';
+    bar.textContent='Could not fetch directly ('+e.message+'). Check https://www.nwrfc.noaa.gov/snow/snowplot.cgi?DGSW1';
     bObs.textContent='Obs: Unavailable';
   }}
 }}
