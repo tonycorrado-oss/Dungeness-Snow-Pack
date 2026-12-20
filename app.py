@@ -8,113 +8,71 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(
-    page_title="2027 Snow Reservoir Condition — Dungeness River Basin",
-    layout="wide"
-)
+st.set_page_config(page_title="2027 Snow Reservoir Condition — Dungeness River Basin", layout="wide")
 
 CACHE_FILE = Path(__file__).parent / "snotel_cache.json"
 MAX_CACHE_AGE = timedelta(days=1)
-
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
 start_iso = (now_pt - timedelta(days=21)).strftime("%Y-%m-%d")
 
-
-def save_cache(obs_date: str, swe: float, source: str):
-    payload = {
-        "obs_date": obs_date,
-        "swe": swe,
-        "source": source,
-        "fetched_at": now_pt.isoformat(),
-    }
+def save_cache(obs_date, swe, source):
     try:
-        CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+        CACHE_FILE.write_text(json.dumps({"obs_date": obs_date, "swe": swe, "source": source, "fetched_at": now_pt.isoformat()}), encoding="utf-8")
     except Exception:
         pass
 
-
 def load_fresh_cache():
-    """Returns cached reading if it is not more than 1 day old."""
     try:
         if not CACHE_FILE.exists():
             return None
-        payload = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-        fetched_at = datetime.fromisoformat(payload["fetched_at"])
-        if now_pt - fetched_at <= MAX_CACHE_AGE:
-            return (
-                payload["obs_date"],
-                float(payload["swe"]),
-                payload.get("source", "cache"),
-                fetched_at.strftime("%b %d, %I:%M %p PT"),
-            )
+        p = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        ft = datetime.fromisoformat(p["fetched_at"])
+        if now_pt - ft <= MAX_CACHE_AGE:
+            return p["obs_date"], float(p["swe"]), p.get("source", "cache"), ft.strftime("%b %d, %I:%M %p PT")
     except Exception:
         return None
     return None
 
-
-def fetch_dungeness_snotel_live():
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        ),
-        "Accept": "application/json,text/csv,text/plain,*/*",
-    }
-    errors = []
-
-    rest_url = (
-        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
-        f"?stationTriplets=943:WA:SNTL&elements=WTEQ&duration=DAILY"
-        f"&beginDate={start_iso}&endDate={today_iso}"
-    )
+def fetch_snotel():
+    headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36", "Accept": "application/json,text/csv,*/*"}
+    errs = []
+    rest_url = f"https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=943:WA:SNTL&elements=WTEQ&duration=DAILY&beginDate={start_iso}&endDate={today_iso}"
     for attempt in range(2):
         try:
             r = requests.get(rest_url, headers=headers, timeout=(6, 15))
             if r.status_code != 200:
-                errors.append(f"REST HTTP {r.status_code}")
+                errs.append(f"REST HTTP {r.status_code}")
                 break
-            payload = r.json()
-            if payload and isinstance(payload, list):
-                data_blocks = payload[0].get("data", [])
-                if data_blocks:
-                    for row in reversed(data_blocks[0].get("values", [])):
-                        val = row.get("value")
-                        dt = row.get("date")
-                        if val is not None and dt:
-                            return dt[:10], float(val), "AWDB REST API", None
-            errors.append("REST returned 200 but no recent WTEQ values.")
+            data = r.json()
+            if data and data[0].get("data"):
+                for row in reversed(data[0]["data"][0].get("values", [])):
+                    if row.get("value") is not None and row.get("date"):
+                        return row["date"][:10], float(row["value"]), "AWDB REST API", None
             break
-        except Exception as exc:
+        except Exception as e:
             if attempt == 0:
                 time.sleep(1)
                 continue
-            errors.append(f"REST error: {exc}")
+            errs.append(f"REST: {e}")
 
-    csv_url = (
-        "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/"
-        "customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-21,0/WTEQ::value"
-    )
+    csv_url = "https://wcc.sc.egov.usda.gov/reportGenerator/view_csv/customSingleStationReport/daily/943:WA:SNTL%7Cid=%22%22%7Cname/-21,0/WTEQ::value"
     try:
         r = requests.get(csv_url, headers=headers, timeout=(6, 15))
-        if r.status_code != 200:
-            errors.append(f"CSV HTTP {r.status_code}")
-        else:
+        if r.status_code == 200:
             lines = [ln.strip() for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
             for ln in reversed(lines[1:]):
                 parts = ln.split(",")
                 if len(parts) >= 2 and parts[1].strip():
                     return parts[0].strip(), float(parts[1].strip()), "NRCS CSV", None
-            errors.append("CSV returned 200 but no numeric rows.")
-    except Exception as exc:
-        errors.append(f"CSV error: {exc}")
+        else:
+            errs.append(f"CSV HTTP {r.status_code}")
+    except Exception as e:
+        errs.append(f"CSV: {e}")
+    return None, None, None, " | ".join(errs)
 
-    return None, None, None, " | ".join(errors)
-
-
-obs_date, current_swe, source_name, fetch_err = fetch_dungeness_snotel_live()
-
+obs_date, current_swe, source_name, fetch_err = fetch_snotel()
 if not fetch_err and current_swe is not None:
     save_cache(obs_date, current_swe, source_name)
     st.success(f"Live data loaded via {source_name} — Data Date: {obs_date}")
@@ -122,108 +80,109 @@ else:
     cached = load_fresh_cache()
     if cached:
         obs_date, current_swe, c_src, c_time = cached
-        st.warning(
-            f"NRCS servers timed out ({fetch_err}). "
-            f"Using cached {c_src} reading from {c_time} (Data Date: {obs_date})."
-        )
+        st.warning(f"NRCS timed out ({fetch_err}). Using cached {c_src} from {c_time} (Data Date: {obs_date}).")
         obs_date = f"{obs_date} (cached)"
     else:
-        st.error(
-            f"Could not reach live USDA NRCS servers ({fetch_err}) "
-            "and no cached reading ≤ 1 day old is available."
-        )
-        obs_date = f"Unavailable ({today_iso})"
-        current_swe = 0.0
+        st.error(f"Could not reach USDA NRCS servers ({fetch_err}) and no fresh cache available.")
+        obs_date, current_swe = f"Unavailable ({today_iso})", 0.0
 
 avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
 
 st.title("2027 Snow Reservoir Condition for the Dungeness River Basin")
 st.subheader("Protect the Peninsula's Future / LWV Water committee")
-st.caption(
-    f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • "
-    f"Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)"
-)
-html_template = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>2027 Snow Reservoir Condition</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background: #f1f5f9;
-    color: #0f172a;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 16px;
-  }
-  .card {
-    width: 100%;
-    max-width: 980px;
-    background: #ffffff;
-    border-radius: 16px;
-    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
-    overflow: hidden;
-    border: 1px solid #e2e8f0;
-  }
-  .graphic-wrap { position: relative; width: 100%; background: #0f172a; }
-  svg { display: block; width: 100%; height: auto; }
-  .controls {
-    padding: 18px 24px 22px;
-    background: #ffffff;
-    display: grid;
-    grid-template-columns: 1.5fr 1fr;
-    gap: 18px;
-    align-items: center;
-    border-top: 1px solid #e2e8f0;
-  }
-  @media (max-width: 720px) { .controls { grid-template-columns: 1fr; } }
-  .slider-group label {
-    display: flex;
-    justify-content: space-between;
-    font-size: 14px;
-    font-weight: 600;
-    margin-bottom: 8px;
-    color: #1e293b;
-  }
-  input[type="range"] { width: 100%; accent-color: #0284c7; cursor: pointer; }
-  .preset-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-  button {
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    color: #0f172a;
-    padding: 7px 12px;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
-  }
-  button:hover { background: #e0f2fe; border-color: #38bdf8; }
-  button.primary { background: #0284c7; color: #ffffff; border-color: #0284c7; }
-  button.primary:hover { background: #0369a1; }
-  .snow-flake { animation: fall linear infinite; }
-  @keyframes fall { from { transform: translateY(-20px); } to { transform: translateY(580px); } }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="graphic-wrap">
-      <svg id="scene" viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1e3a5f"/>
-            <stop offset="55%" stop-color="#4a7fa5"/>
-            <stop offset="100%" stop-color="#cfe2f3"/>
-          </linearGradient>
-          <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#dde8f0"/>
-            <stop offset="100%" stop-color="#b6cad8"/>
-          </linearGradient>
+st.caption(f"Accessed: {query_date_str} (PT) • SNOTEL #943 (DGSW1) Data Date: {obs_date} • Current SWE: {current_swe:.2f} in. ({pct_of_avg:.0f}% of {avg_35yr:.2f} in. baseline)")
 
-          <!-- Hand-rolled, bumpy snowball paths -->
-          <path id="ballBottom" d="M 480,326 C 503,322 527,329 544,344 C 559,3
+html = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f1f5f9;display:flex;justify-content:center;padding:12px}}
+.card{{width:100%;max-width:960px;background:#fff;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.12);overflow:hidden;border:1px solid #e2e8f0}}
+svg{{display:block;width:100%;height:auto;background:#1e3a5f}}
+.ctrl{{padding:16px 20px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-top:1px solid #e2e8f0}}
+.sgrp{{flex:1;min-width:220px}}
+.sgrp label{{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:6px;color:#1e293b}}
+input[type=range]{{width:100%;accent-color:#0284c7}}
+button{{border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;padding:6px 12px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer}}
+button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
+.snow-flake{{animation:fall linear infinite}}
+@keyframes fall{{from{{transform:translateY(-20px)}}to{{transform:translateY(560px)}}}}
+</style></head><body>
+<div class="card">
+<svg viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a5f"/><stop offset="60%" stop-color="#4a7fa5"/><stop offset="100%" stop-color="#cfe2f3"/></linearGradient>
+    <circle id="bB" cx="480" cy="405" r="88"/><circle id="bM" cx="480" cy="278" r="64"/><circle id="bH" cx="480" cy="174" r="46"/>
+    <clipPath id="cB"><use href="#bB"/></clipPath><clipPath id="cM"><use href="#bM"/></clipPath><clipPath id="cH"><use href="#bH"/></clipPath>
+  </defs>
+  <rect width="960" height="540" fill="url(#sky)"/>
+  <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
+  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,460 0,460" fill="#334155"/>
+  <path d="M0,435 Q240,415 480,438 T960,430 L960,540 L0,540 Z" fill="#dde8f0"/>
+  <ellipse cx="480" cy="493" rx="102" ry="14" fill="#64748b" opacity=".28"/>
+  <text x="480" y="34" text-anchor="middle" fill="#fff" font-size="22" font-weight="700">2027 Snow Reservoir Condition — Dungeness River Basin</text>
+  <text x="480" y="56" text-anchor="middle" fill="#fde68a" font-size="15" font-weight="600">Protect the Peninsula's Future / LWV Water committee</text>
+  <text x="480" y="75" text-anchor="middle" fill="#e2e8f0" font-size="12">Accessed: {query_date_str} • SNOTEL #943 Data Date: {obs_date} • Full Height = {avg_35yr:.2f} in. avg</text>
+
+  <use href="#bB" fill="#d1d5db"/><g clip-path="url(#cB)"><rect id="fB" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lB" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bB" fill="none" stroke="#334155" stroke-width="3"/>
+  <use href="#bM" fill="#d1d5db"/><g clip-path="url(#cM)"><rect id="fM" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lM" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bM" fill="none" stroke="#334155" stroke-width="3"/>
+  <g stroke="#5c4033" stroke-width="6" stroke-linecap="round"><line x1="418" y1="270" x2="345" y2="225"/><line x1="542" y1="270" x2="615" y2="225"/></g>
+  <circle cx="480" cy="262" r="6" fill="#1e293b"/><circle cx="480" cy="288" r="6" fill="#1e293b"/><circle cx="480" cy="314" r="6" fill="#1e293b"/>
+  <use href="#bH" fill="#d1d5db"/><g clip-path="url(#cH)"><rect id="fH" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lH" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bH" fill="none" stroke="#334155" stroke-width="3"/>
+  <path d="M432,213 Q480,232 528,213 L532,228 Q480,247 428,228 Z" fill="#b91c1c"/><path d="M510,224 L526,284 L502,288 L492,228 Z" fill="#dc2626"/>
+  <circle cx="465" cy="162" r="4.5" fill="#0f172a"/><circle cx="495" cy="162" r="4.5" fill="#0f172a"/>
+  <polygon points="480,172 522,180 480,184" fill="#f97316"/>
+  <rect x="424" y="124" width="112" height="11" rx="5" fill="#1e293b"/><rect x="444" y="86" width="72" height="40" rx="3" fill="#0f172a"/><rect x="444" y="112" width="72" height="10" fill="#b91c1c"/>
+
+  <g font-size="12" font-weight="600" fill="#fff">
+    <line x1="295" y1="128" x2="295" y2="493" stroke="#e2e8f0" stroke-width="2"/>
+    <text x="278" y="132" text-anchor="end">100%</text><text x="278" y="223" text-anchor="end">75%</text>
+    <text x="278" y="314" text-anchor="end">50%</text><text x="278" y="405" text-anchor="end">25%</text><text x="278" y="497" text-anchor="end">0%</text>
+  </g>
+  <g transform="translate(665,295)">
+    <rect width="245" height="108" rx="12" fill="rgba(15,23,42,.82)" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="18" y="25" fill="#94a3b8" font-size="11" font-weight="600">CURRENT SNOWPACK</text>
+    <text id="bPct" x="18" y="56" fill="#fff" font-size="29" font-weight="700">{pct_of_avg:.0f}%</text>
+    <text id="bSub" x="18" y="77" fill="#7dd3fc" font-size="13">{current_swe:.2f} in. / {avg_35yr:.2f} in. avg</text>
+    <text x="18" y="96" fill="#cbd5e1" font-size="11">Data Date: {obs_date}</text>
+  </g>
+  <text x="942" y="528" text-anchor="end" fill="#475569" font-family="Georgia,serif" font-size="12" font-style="italic">Created by Oracador — PPF / LWV Water committee</text>
+  <g id="snowLayer"></g>
+</svg>
+<div class="ctrl">
+  <div class="sgrp"><label><span>Snowpack % of 35-Year Average</span><span id="sVal">{pct_of_avg:.0f}%</span></label><input id="sl" type="range" min="0" max="100" value="{pct_of_avg:.0f}"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button id="bLive" class="pri">Live ({pct_of_avg:.0f}%)</button>
+    <button onclick="setPct(30)">30%</button><button onclick="setPct(60)">60%</button><button onclick="setPct(100)">100%</button>
+    <button id="bSnow">Toggle Snow</button>
+  </div>
+</div></div>
+<script>
+const FY=493, HT=128, FH=FY-HT, AVG={avg_35yr:.2f}, LIVE={pct_of_avg:.2f};
+const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
+const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), bSub=document.getElementById('bSub'), sn=document.getElementById('snowLayer');
+let snowOn=true;
+function setPct(p){{
+  const c=Math.max(0,Math.min(100,p)), h=(c/100)*FH, y=FY-h;
+  fs.forEach(r=>{{r.setAttribute('y',y);r.setAttribute('height',h);}});
+  ls.forEach(l=>{{l.setAttribute('y1',y);l.setAttribute('y2',y);}});
+  sl.value=Math.round(c); sVal.textContent=Math.round(c)+'%'; bPct.textContent=Math.round(c)+'%';
+  bSub.textContent=((c/100)*AVG).toFixed(2)+' in. / '+AVG.toFixed(2)+' in. avg';
+}}
+function drawSnow(){{
+  sn.innerHTML=''; if(!snowOn)return;
+  for(let i=0;i<36;i++){{
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',(Math.random()*960).toFixed(0)); c.setAttribute('cy','-10');
+    c.setAttribute('r',(Math.random()*2.2+1.2).toFixed(1)); c.setAttribute('fill','#fff'); c.setAttribute('opacity',(Math.random()*.5+.35).toFixed(2));
+    c.classList.add('snow-flake'); c.style.animationDuration=(Math.random()*6+6).toFixed(1)+'s'; c.style.animationDelay=(-Math.random()*12).toFixed(1)+'s';
+    sn.appendChild(c);
+  }}
+}}
+sl.oninput=e=>setPct(parseFloat(e.target.value));
+document.getElementById('bLive').onclick=()=>setPct(LIVE);
+document.getElementById('bSnow').onclick=()=>{{snowOn=!snowOn;drawSnow();}};
+setPct(LIVE); drawSnow();
+</script></body></html>"""
+
+components.html(html, height=660, scrolling=False)
