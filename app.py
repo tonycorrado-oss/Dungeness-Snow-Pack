@@ -1,14 +1,20 @@
+import json
 import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 st.set_page_config(
     page_title="2027 Snow Reservoir Condition — Dungeness River Basin",
     layout="wide"
 )
+
+CACHE_FILE = Path(__file__).parent / "snotel_cache.json"
+MAX_CACHE_AGE = timedelta(days=1)
 
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
@@ -19,6 +25,36 @@ col_btn, col_status = st.columns([1, 4])
 with col_btn:
     if st.button("Refresh SNOTEL Data", type="primary"):
         st.rerun()
+
+def save_cache(obs_date: str, swe: float, source: str):
+    payload = {
+        "obs_date": obs_date,
+        "swe": swe,
+        "source": source,
+        "fetched_at": now_pt.isoformat(),
+    }
+    try:
+        CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception:
+        pass
+
+def load_fresh_cache():
+    """Returns cached reading if it is not more than 1 day old."""
+    try:
+        if not CACHE_FILE.exists():
+            return None
+        payload = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+        fetched_at = datetime.fromisoformat(payload["fetched_at"])
+        if now_pt - fetched_at <= MAX_CACHE_AGE:
+            return (
+                payload["obs_date"],
+                float(payload["swe"]),
+                payload.get("source", "cache"),
+                fetched_at.strftime("%b %d, %I:%M %p PT"),
+            )
+    except Exception:
+        return None
+    return None
 
 def fetch_dungeness_snotel_live():
     headers = {
@@ -39,7 +75,7 @@ def fetch_dungeness_snotel_live():
         try:
             r = requests.get(rest_url, headers=headers, timeout=(6, 15))
             if r.status_code != 200:
-                errors.append(f"REST HTTP {r.status_code}: {r.text[:120]}")
+                errors.append(f"REST HTTP {r.status_code}")
                 break
             payload = r.json()
             if payload and isinstance(payload, list):
@@ -81,12 +117,25 @@ def fetch_dungeness_snotel_live():
 obs_date, current_swe, source_name, fetch_err = fetch_dungeness_snotel_live()
 
 with col_status:
-    if fetch_err or current_swe is None:
-        st.error(f"Could not reach live USDA NRCS servers ({fetch_err}).")
-        obs_date = f"Unavailable ({today_iso})"
-        current_swe = 0.0
-    else:
+    if not fetch_err and current_swe is not None:
+        save_cache(obs_date, current_swe, source_name)
         st.success(f"Live data loaded via {source_name} — Data Date: {obs_date}")
+    else:
+        cached = load_fresh_cache()
+        if cached:
+            obs_date, current_swe, c_src, c_time = cached
+            st.warning(
+                f"NRCS servers timed out ({fetch_err}). "
+                f"Using cached {c_src} reading from {c_time} (Data Date: {obs_date})."
+            )
+            obs_date = f"{obs_date} (cached)"
+        else:
+            st.error(
+                f"Could not reach live USDA NRCS servers ({fetch_err}) "
+                "and no cached reading ≤ 1 day old is available."
+            )
+            obs_date = f"Unavailable ({today_iso})"
+            current_swe = 0.0
 
 avg_35yr = 1.80
 pct_of_avg = min(100.0, max(0.0, (current_swe / avg_35yr) * 100.0))
@@ -178,55 +227,85 @@ html_template = """<!DOCTYPE html>
             <stop offset="0%" stop-color="#dde8f0"/>
             <stop offset="100%" stop-color="#b6cad8"/>
           </linearGradient>
+
+          <!-- Hand-rolled, bumpy snowball paths -->
           <path id="ballBottom" d="M 480,326 C 503,322 527,329 544,344 C 559,357 568,376 572,398 C 577,424 574,451 560,472 C 546,492 524,503 498,505 C 483,506 468,505 452,503 C 425,499 404,486 392,464 C 381,443 380,418 386,392 C 392,368 407,347 427,336 C 443,327 461,328 480,326 Z"/>
           <path id="ballMiddle" d="M 480,220 C 499,217 518,224 531,237 C 543,249 550,268 549,289 C 548,308 539,327 524,339 C 510,349 494,352 476,351 C 457,350 439,344 426,331 C 414,319 408,299 411,278 C 414,257 424,239 440,229 C 452,221 466,222 480,220 Z"/>
           <path id="ballHead" d="M 480,129 C 495,127 511,134 520,147 C 529,159 531,176 526,192 C 521,206 510,217 495,221 C 483,224 470,224 457,219 C 442,213 432,199 430,183 C 428,166 435,149 447,139 C 456,131 468,131 480,129 Z"/>
-          <clipPath id="snowmanClip">
-            <use href="#ballBottom"/>
-            <use href="#ballMiddle"/>
-            <use href="#ballHead"/>
-          </clipPath>
+
+          <!-- Individual clips so each solid ball occludes the one behind it -->
+          <clipPath id="clipBottom"><use href="#ballBottom"/></clipPath>
+          <clipPath id="clipMiddle"><use href="#ballMiddle"/></clipPath>
+          <clipPath id="clipHead"><use href="#ballHead"/></clipPath>
         </defs>
+
+        <!-- Sky & Sun -->
         <rect x="0" y="0" width="960" height="560" fill="url(#skyGrad)"/>
         <circle cx="770" cy="105" r="56" fill="#fef3c7" opacity="0.25"/>
         <circle cx="770" cy="105" r="34" fill="#fef9c3" opacity="0.85"/>
+
+        <!-- Olympic Mountains -->
         <polygon points="0,390 120,250 220,315 350,185 450,275 590,155 710,270 840,195 960,295 960,460 0,460" fill="#334155"/>
         <polygon points="120,250 86,290 112,284 128,298 148,284 166,280" fill="#f8fafc"/>
         <polygon points="350,185 298,238 332,228 352,248 378,225 404,234" fill="#f8fafc"/>
         <polygon points="590,155 530,218 564,205 588,232 618,204 652,216" fill="#f8fafc"/>
         <polygon points="840,195 788,244 820,235 840,256 866,232 894,242" fill="#f8fafc"/>
+
+        <!-- Foothills & Valley Floor -->
         <polygon points="0,420 140,350 280,395 440,340 620,390 790,345 960,400 960,490 0,490" fill="#1e3a3a" opacity="0.88"/>
         <path d="M0,445 Q240,425 480,448 T960,440 L960,560 L0,560 Z" fill="url(#groundGrad)"/>
         <ellipse cx="480" cy="508" rx="108" ry="16" fill="#64748b" opacity="0.28"/>
+
+        <!-- Title & Dates -->
         <text x="480" y="34" text-anchor="middle" fill="#ffffff" font-size="24" font-weight="700" style="text-shadow: 0 2px 6px rgba(0,0,0,0.35);">2027 Snow Reservoir Condition — Dungeness River Basin</text>
         <text x="480" y="57" text-anchor="middle" fill="#fde68a" font-size="16" font-weight="600" style="text-shadow: 0 1px 4px rgba(0,0,0,0.35);">Protect the Peninsula's Future</text>
         <text x="480" y="77" text-anchor="middle" fill="#e2e8f0" font-size="13" font-weight="500">Accessed: __QUERY_DATE__ • SNOTEL #943 (DGSW1) Data Date: __OBS_DATE__ • Full Height = 35-Yr Avg</text>
-        <g clip-path="url(#snowmanClip)">
-          <rect x="360" y="120" width="240" height="390" fill="#d1d5db"/>
-          <rect id="snowFillRect" x="360" y="505" width="240" height="0" fill="#ffffff"/>
+
+        <!-- LAYER 1: Bottom Snowball (Solid, opaque, occludes background) -->
+        <use href="#ballBottom" fill="#d1d5db"/>
+        <g clip-path="url(#clipBottom)">
+          <rect id="snowFillBottom" x="360" y="505" width="240" height="0" fill="#ffffff"/>
           <path d="M 406,446 Q 438,478 488,486" fill="none" stroke="#94a3b8" stroke-width="2.5" opacity="0.35" stroke-linecap="round"/>
           <path d="M 530,382 Q 558,412 544,454" fill="none" stroke="#94a3b8" stroke-width="2.2" opacity="0.32" stroke-linecap="round"/>
+          <line id="fillLineBottom" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
+        </g>
+        <use href="#ballBottom" fill="none" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+
+        <!-- LAYER 2: Middle Snowball (Solid, opaque, cleanly covers top of bottom ball) -->
+        <use href="#ballMiddle" fill="#d1d5db"/>
+        <g clip-path="url(#clipMiddle)">
+          <rect id="snowFillMiddle" x="360" y="505" width="240" height="0" fill="#ffffff"/>
           <path d="M 424,304 Q 454,332 496,336" fill="none" stroke="#94a3b8" stroke-width="2.2" opacity="0.34" stroke-linecap="round"/>
           <path d="M 518,252 Q 536,278 524,309" fill="none" stroke="#94a3b8" stroke-width="2" opacity="0.30" stroke-linecap="round"/>
-          <path d="M 442,192 Q 464,212 494,214" fill="none" stroke="#94a3b8" stroke-width="1.8" opacity="0.32" stroke-linecap="round"/>
-          <line id="fillLine" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
+          <line id="fillLineMiddle" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
         </g>
-        <g fill="none" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
-          <use href="#ballBottom"/>
-          <use href="#ballMiddle"/>
-          <use href="#ballHead"/>
-        </g>
+        <use href="#ballMiddle" fill="none" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+
+        <!-- Twig Arms & Buttons -->
         <g stroke="#5c4033" stroke-width="6" stroke-linecap="round">
           <line x1="414" y1="278" x2="342" y2="232"/>
           <line x1="366" y1="248" x2="352" y2="215" stroke-width="4"/>
           <line x1="546" y1="278" x2="618" y2="232"/>
           <line x1="594" y1="248" x2="608" y2="215" stroke-width="4"/>
         </g>
-        <path d="M432,216 Q480,236 528,216 L532,232 Q480,252 428,232 Z" fill="#b91c1c"/>
-        <path d="M510,228 L526,292 L502,296 L492,232 Z" fill="#dc2626"/>
         <circle cx="480" cy="268" r="6.5" fill="#1e293b"/>
         <circle cx="480" cy="296" r="6.5" fill="#1e293b"/>
         <circle cx="480" cy="324" r="6.5" fill="#1e293b"/>
+
+        <!-- LAYER 3: Head Snowball (Solid, opaque, cleanly covers top of middle ball) -->
+        <use href="#ballHead" fill="#d1d5db"/>
+        <g clip-path="url(#clipHead)">
+          <rect id="snowFillHead" x="360" y="505" width="240" height="0" fill="#ffffff"/>
+          <path d="M 442,192 Q 464,212 494,214" fill="none" stroke="#94a3b8" stroke-width="1.8" opacity="0.32" stroke-linecap="round"/>
+          <line id="fillLineHead" x1="360" y1="505" x2="600" y2="505" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/>
+        </g>
+        <use href="#ballHead" fill="none" stroke="#334155" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+
+        <!-- Scarf (sits neatly across neck seam) -->
+        <path d="M432,216 Q480,236 528,216 L532,232 Q480,252 428,232 Z" fill="#b91c1c"/>
+        <path d="M510,228 L526,292 L502,296 L492,232 Z" fill="#dc2626"/>
+
+        <!-- Eyes, Smile, Carrot Nose & Top Hat -->
         <circle cx="464" cy="164" r="5" fill="#0f172a"/>
         <circle cx="496" cy="164" r="5" fill="#0f172a"/>
         <circle cx="462" cy="193" r="3" fill="#0f172a"/>
@@ -238,6 +317,8 @@ html_template = """<!DOCTYPE html>
         <rect x="424" y="128" width="112" height="12" rx="5" fill="#1e293b"/>
         <rect x="444" y="88" width="72" height="42" rx="3" fill="#0f172a"/>
         <rect x="444" y="116" width="72" height="10" fill="#b91c1c"/>
+
+        <!-- Percentage Scale Gauge -->
         <g id="gauge" font-size="12" font-weight="600" fill="#ffffff">
           <line x1="295" y1="127" x2="295" y2="505" stroke="#e2e8f0" stroke-width="2" opacity="0.8"/>
           <line x1="286" y1="127" x2="304" y2="127" stroke="#e2e8f0" stroke-width="2"/>
@@ -251,6 +332,8 @@ html_template = """<!DOCTYPE html>
           <line x1="286" y1="505" x2="304" y2="505" stroke="#e2e8f0" stroke-width="2"/>
           <text x="278" y="509" text-anchor="end">0%</text>
         </g>
+
+        <!-- Readout Badge -->
         <g transform="translate(665, 305)">
           <rect x="0" y="0" width="245" height="114" rx="12" fill="rgba(15, 23, 42, 0.80)" stroke="#38bdf8" stroke-width="1.5"/>
           <text x="18" y="26" fill="#94a3b8" font-size="11" font-weight="600">CURRENT SNOWPACK</text>
@@ -258,10 +341,12 @@ html_template = """<!DOCTYPE html>
           <text id="badgeSub" x="18" y="80" fill="#7dd3fc" font-size="13" font-weight="500">__CURRENT_SWE__ in. / __AVG_SWE__ in. avg</text>
           <text x="18" y="100" fill="#cbd5e1" font-size="11" font-weight="500">Data Date: __OBS_DATE__</text>
         </g>
+
         <text x="942" y="544" text-anchor="end" fill="#475569" opacity="0.82" font-family="Georgia, 'Brush Script MT', cursive, serif" font-size="13" font-style="italic" font-weight="400">Created by Oracador</text>
         <g id="snowLayer"></g>
       </svg>
     </div>
+
     <div class="controls">
       <div class="slider-group">
         <label for="pctSlider">
@@ -279,38 +364,55 @@ html_template = """<!DOCTYPE html>
       </div>
     </div>
   </div>
+
 <script>
   const FEET_Y = 505;
   const HEAD_TOP_Y = 127;
   const FULL_HEIGHT = FEET_Y - HEAD_TOP_Y;
   const AVG_SWE = __AVG_SWE__;
   const LIVE_PCT = __LIVE_PCT__;
-  const snowFillRect = document.getElementById("snowFillRect");
-  const fillLine = document.getElementById("fillLine");
+
+  const fillRects = [
+    document.getElementById("snowFillBottom"),
+    document.getElementById("snowFillMiddle"),
+    document.getElementById("snowFillHead"),
+  ];
+  const fillLines = [
+    document.getElementById("fillLineBottom"),
+    document.getElementById("fillLineMiddle"),
+    document.getElementById("fillLineHead"),
+  ];
   const pctSlider = document.getElementById("pctSlider");
   const sliderVal = document.getElementById("sliderVal");
   const badgePct = document.getElementById("badgePct");
   const badgeSub = document.getElementById("badgeSub");
   const snowLayer = document.getElementById("snowLayer");
+
   function updateSnowman(pct) {
     const clamped = Math.max(0, Math.min(100, Number(pct)));
     const fillHeight = (clamped / 100) * FULL_HEIGHT;
     const fillY = FEET_Y - fillHeight;
-    snowFillRect.setAttribute("y", fillY.toFixed(1));
-    snowFillRect.setAttribute("height", fillHeight.toFixed(1));
-    fillLine.setAttribute("y1", fillY.toFixed(1));
-    fillLine.setAttribute("y2", fillY.toFixed(1));
+    fillRects.forEach((r) => {
+      r.setAttribute("y", fillY.toFixed(1));
+      r.setAttribute("height", fillHeight.toFixed(1));
+    });
+    fillLines.forEach((ln) => {
+      ln.setAttribute("y1", fillY.toFixed(1));
+      ln.setAttribute("y2", fillY.toFixed(1));
+    });
     sliderVal.textContent = Math.round(clamped) + "%";
     badgePct.textContent = Math.round(clamped) + "%";
     const swe = (clamped / 100) * AVG_SWE;
     badgeSub.textContent = swe.toFixed(2) + " in. / " + AVG_SWE.toFixed(2) + " in. avg";
     pctSlider.value = Math.round(clamped);
   }
+
   pctSlider.addEventListener("input", (e) => updateSnowman(e.target.value));
   document.getElementById("btnLive").addEventListener("click", () => updateSnowman(LIVE_PCT));
   document.querySelectorAll("button[data-pct]").forEach((btn) => {
     btn.addEventListener("click", () => updateSnowman(btn.getAttribute("data-pct")));
   });
+
   let snowOn = true;
   function buildSnow() {
     snowLayer.innerHTML = "";
@@ -328,10 +430,12 @@ html_template = """<!DOCTYPE html>
       snowLayer.appendChild(c);
     }
   }
+
   document.getElementById("btnSnow").addEventListener("click", () => {
     snowOn = !snowOn;
     buildSnow();
   });
+
   updateSnowman(LIVE_PCT);
   buildSnow();
 </script>
