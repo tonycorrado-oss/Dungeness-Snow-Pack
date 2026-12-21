@@ -7,7 +7,7 @@ import streamlit.components.v1 as components
 st.set_page_config(page_title="Olympics Basin Snowpack — % of 1991–2020 Median", layout="wide")
 
 # Set this to the Olympics basin value from the USDA NWCC iMap (e.g. 68 for 68%)
-OLYMPICS_PCT_MEDIAN = 68
+OLYMPICS_PCT_MEDIAN = 57
 
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
