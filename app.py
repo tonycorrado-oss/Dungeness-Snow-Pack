@@ -1,17 +1,74 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Olympics Basin Snowpack — % of 1991–2020 Median", layout="wide")
+st.set_page_config(page_title="Olympic Basin Snowpack — % of 1991–2020 Median", layout="wide")
 
-# Set this to the Olympics basin value from the USDA NWCC iMap (e.g. 68 for 68%)
-OLYMPICS_PCT_MEDIAN = 57
+OLYMPIC_STATIONS = ["943:WA:SNTL", "974:WA:SNTL", "1107:WA:SNTL", "648:WA:SNTL"]
+FALLBACK_PCT = 57.0  # Last confirmed value from NWCC iMap screenshot
 
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
-obs_date_str = "December 20, 2026 (End of Day)"
+today_iso = now_pt.strftime("%Y-%m-%d")
+start_iso = (now_pt - timedelta(days=3)).strftime("%Y-%m-%d")
+
+@st.cache_data(ttl=1800, show_spinner="Fetching live Olympic Basin SNOTEL data...")
+def fetch_olympic_basin_pct():
+    triplets = ",".join(OLYMPIC_STATIONS)
+    url = (
+        "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
+        f"?stationTriplets={triplets}&elements=WTEQ&duration=DAILY"
+        f"&beginDate={start_iso}&endDate={today_iso}&centralTendencyType=MEDIAN"
+    )
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    try:
+        r = requests.get(url, headers=headers, timeout=(6, 18))
+        r.raise_for_status()
+        payload = r.json()
+        total_swe = 0.0
+        total_med = 0.0
+        latest_dt = None
+        used = 0
+        for stn in payload:
+            for blk in stn.get("data", []):
+                if blk.get("stationElement", {}).get("elementCode") != "WTEQ":
+                    continue
+                for row in reversed(blk.get("values", [])):
+                    val = row.get("value")
+                    med = row.get("median")
+                    if val is not None and med is not None and med > 0:
+                        total_swe += float(val)
+                        total_med += float(med)
+                        dt = row.get("date", "")[:10]
+                        if dt and (latest_dt is None or dt > latest_dt):
+                            latest_dt = dt
+                        used += 1
+                        break
+        if total_med > 0 and used > 0:
+            pct = (total_swe / total_med) * 100.0
+            return pct, total_swe, total_med, latest_dt, used, None
+        return None, None, None, None, 0, "No stations returned both SWE and median"
+    except Exception as e:
+        return None, None, None, None, 0, str(e)
+
+if st.button("Refresh Live Data"):
+    fetch_olympic_basin_pct.clear()
+    st.rerun()
+
+pct, total_swe, total_med, obs_dt, n_stn, err = fetch_olympic_basin_pct()
+if pct is not None:
+    basin_pct = round(pct, 1)
+    obs_label = f"{obs_dt} ({n_stn}/4 SNOTEL sites)"
+    swe_line = f"SWE: {total_swe:.1f} / {total_med:.1f} in. med"
+    st.success(f"Live Olympic Basin data loaded ({n_stn}/4 stations) — Obs: {obs_dt} • {basin_pct:.0f}% of 1991–2020 median.")
+else:
+    basin_pct = FALLBACK_PCT
+    obs_label = "Dec 20, 2026 (iMap fallback)"
+    swe_line = "of 1991–2020 Median"
+    st.warning(f"USDA NRCS REST API timed out ({err}). Displaying fallback {basin_pct:.0f}% from iMap screenshot.")
 
 html = f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><style>
@@ -37,9 +94,7 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   </defs>
   <rect width="960" height="540" fill="url(#sky)"/>
   <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
-  <!-- Solid dark slate band from y=380 to bottom (y=540) so left gauge stays readable -->
   <rect x="0" y="380" width="960" height="160" fill="#334155"/>
-  <!-- Olympic Mountains with Snow-Capped Peaks -->
   <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,380 0,380" fill="#334155"/>
   <polygon points="140,240 106,274 128,269 144,282 162,269 178,266" fill="#f8fafc"/>
   <polygon points="380,180 330,231 362,222 380,240 404,220 426,227" fill="#f8fafc"/>
@@ -47,9 +102,8 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <polygon points="960,210 905,248 935,242 960,260" fill="#f8fafc"/>
   <ellipse cx="480" cy="495" rx="112" ry="14" fill="#0f172a" opacity=".45"/>
 
-  <!-- Clean Title Block (No PPF, LWV, or Signature) -->
   <text x="480" y="36" text-anchor="middle" fill="#fff" font-size="22" font-weight="700">Olympic Peninsula Snowpack — % of 1991–2020 Median</text>
-  <text x="480" y="59" text-anchor="middle" fill="#e2e8f0" font-size="13">Source: USDA NRCS NWCC iMap (WTEQ / PCTMED) • Map Date: {obs_date_str} • Accessed: {query_date_str}</text>
+  <text x="480" y="59" text-anchor="middle" fill="#e2e8f0" font-size="13">Source: USDA NRCS AWDB (SNOTEL #943, #974, #1107, #648) • Accessed: {query_date_str}</text>
 
   <use href="#bB" fill="#d1d5db"/><g clip-path="url(#cB)"><rect id="fB" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lB" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bB" fill="none" stroke="#1e293b" stroke-width="3"/>
   <use href="#bM" fill="#d1d5db"/><g clip-path="url(#cM)"><rect id="fM" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lM" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bM" fill="none" stroke="#1e293b" stroke-width="3"/>
@@ -64,7 +118,6 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <polygon points="480,172 522,180 480,184" fill="#f97316"/>
   <rect x="424" y="124" width="112" height="11" rx="5" fill="#1e293b"/><rect x="444" y="86" width="72" height="40" rx="3" fill="#0f172a"/><rect x="444" y="112" width="72" height="10" fill="#b91c1c"/>
 
-  <!-- Left Gauge Scale -->
   <g font-size="12" font-weight="600" fill="#fff">
     <line x1="295" y1="128" x2="295" y2="493" stroke="#e2e8f0" stroke-width="2"/>
     <line x1="286" y1="128" x2="310" y2="128" stroke="#fde68a" stroke-width="2.5"/>
@@ -76,26 +129,25 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
     <line x1="286" y1="493" x2="304" y2="493" stroke="#e2e8f0" stroke-width="2"/><text x="278" y="497" text-anchor="end">0%</text>
   </g>
 
-  <!-- Readout Badge -->
   <g transform="translate(660,295)">
     <rect width="255" height="108" rx="12" fill="rgba(15,23,42,.85)" stroke="#38bdf8" stroke-width="1.5"/>
-    <text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="600">OLYMPICS BASIN SWE</text>
-    <text id="bPct" x="16" y="56" fill="#fff" font-size="30" font-weight="700">{OLYMPICS_PCT_MEDIAN:.0f}%</text>
-    <text x="16" y="78" fill="#7dd3fc" font-size="13">of 1991–2020 Median</text>
-    <text x="16" y="96" fill="#cbd5e1" font-size="11">{obs_date_str}</text>
+    <text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="600">OLYMPIC BASIN SWE</text>
+    <text id="bPct" x="16" y="56" fill="#fff" font-size="30" font-weight="700">{basin_pct:.0f}%</text>
+    <text x="16" y="78" fill="#7dd3fc" font-size="13">{swe_line}</text>
+    <text x="16" y="96" fill="#cbd5e1" font-size="11">{obs_label}</text>
   </g>
   <g id="snowLayer"></g>
 </svg>
 <div class="ctrl">
-  <div class="sgrp"><label><span>Olympics Basin % of 1991–2020 Median</span><span id="sVal">{OLYMPICS_PCT_MEDIAN:.0f}%</span></label><input id="sl" type="range" min="0" max="150" value="{OLYMPICS_PCT_MEDIAN:.0f}"></div>
+  <div class="sgrp"><label><span>Olympic Basin % of 1991–2020 Median</span><span id="sVal">{basin_pct:.0f}%</span></label><input id="sl" type="range" min="0" max="150" value="{basin_pct:.0f}"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button id="bLive" class="pri">Map Value ({OLYMPICS_PCT_MEDIAN:.0f}%)</button>
+    <button id="bLive" class="pri">Live ({basin_pct:.0f}%)</button>
     <button onclick="setPct(50)">50%</button><button onclick="setPct(75)">75%</button><button onclick="setPct(100)">100%</button>
     <button id="bSnow">Toggle Snow</button>
   </div>
 </div></div>
 <script>
-const FY=493, HT=128, FH=FY-HT, MAP_VAL={OLYMPICS_PCT_MEDIAN:.2f};
+const FY=493, HT=128, FH=FY-HT, MAP_VAL={basin_pct:.2f};
 const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
 const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), sn=document.getElementById('snowLayer');
 let snowOn=true;
