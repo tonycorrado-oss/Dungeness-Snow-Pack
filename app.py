@@ -5,18 +5,20 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Olympic Basin Snowpack — % of 1991–2020 Median", layout="wide")
+st.set_page_config(page_title="Olympic Basin & Dungeness #943 Snowpack — % of 1991–2020 Median", layout="wide")
 
 OLYMPIC_STATIONS = ["943:WA:SNTL", "974:WA:SNTL", "1107:WA:SNTL", "648:WA:SNTL"]
-FALLBACK_PCT = 57.0  # Last confirmed value from NWCC iMap screenshot
+DUNGENESS_ID = "943:WA:SNTL"
+FALLBACK_BASIN_PCT = 57.0  # Last confirmed value from NWCC iMap screenshot
+FALLBACK_DUNG_PCT = None
 
 now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
 query_date_str = now_pt.strftime("%B %d, %Y")
 today_iso = now_pt.strftime("%Y-%m-%d")
 start_iso = (now_pt - timedelta(days=3)).strftime("%Y-%m-%d")
 
-@st.cache_data(ttl=1800, show_spinner="Fetching live Olympic Basin SNOTEL data...")
-def fetch_olympic_basin_pct():
+@st.cache_data(ttl=1800, show_spinner="Fetching live Olympic Basin & Dungeness #943 SNOTEL data...")
+def fetch_snowpack_data():
     triplets = ",".join(OLYMPIC_STATIONS)
     url = (
         "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
@@ -28,11 +30,18 @@ def fetch_olympic_basin_pct():
         r = requests.get(url, headers=headers, timeout=(6, 18))
         r.raise_for_status()
         payload = r.json()
+
         total_swe = 0.0
         total_med = 0.0
         latest_dt = None
         used = 0
+
+        dung_swe = None
+        dung_med = None
+        dung_dt = None
+
         for stn in payload:
+            st_id = stn.get("stationTriplet", "")
             for blk in stn.get("data", []):
                 if blk.get("stationElement", {}).get("elementCode") != "WTEQ":
                     continue
@@ -40,35 +49,56 @@ def fetch_olympic_basin_pct():
                     val = row.get("value")
                     med = row.get("median")
                     if val is not None and med is not None and med > 0:
-                        total_swe += float(val)
-                        total_med += float(med)
+                        v = float(val)
+                        m = float(med)
                         dt = row.get("date", "")[:10]
+                        total_swe += v
+                        total_med += m
                         if dt and (latest_dt is None or dt > latest_dt):
                             latest_dt = dt
                         used += 1
+                        if st_id == DUNGENESS_ID:
+                            dung_swe = v
+                            dung_med = m
+                            dung_dt = dt
                         break
-        if total_med > 0 and used > 0:
-            pct = (total_swe / total_med) * 100.0
-            return pct, total_swe, total_med, latest_dt, used, None
-        return None, None, None, None, 0, "No stations returned both SWE and median"
+
+        basin_pct = (total_swe / total_med) * 100.0 if total_med > 0 and used > 0 else None
+        dung_pct = (dung_swe / dung_med) * 100.0 if dung_med and dung_med > 0 else None
+        return basin_pct, total_swe, total_med, latest_dt, used, dung_pct, dung_swe, dung_med, dung_dt, None
     except Exception as e:
-        return None, None, None, None, 0, str(e)
+        return None, None, None, None, 0, None, None, None, None, str(e)
 
 if st.button("Refresh Live Data"):
-    fetch_olympic_basin_pct.clear()
+    fetch_snowpack_data.clear()
     st.rerun()
 
-pct, total_swe, total_med, obs_dt, n_stn, err = fetch_olympic_basin_pct()
-if pct is not None:
-    basin_pct = round(pct, 1)
+basin_pct, total_swe, total_med, obs_dt, n_stn, dung_pct, dung_swe, dung_med, dung_dt, err = fetch_snowpack_data()
+
+if basin_pct is not None:
+    basin_pct = round(basin_pct, 1)
     obs_label = f"{obs_dt} ({n_stn}/4 SNOTEL sites)"
     swe_line = f"SWE: {total_swe:.1f} / {total_med:.1f} in. med"
-    st.success(f"Live Olympic Basin data loaded ({n_stn}/4 stations) — Obs: {obs_dt} • {basin_pct:.0f}% of 1991–2020 median.")
 else:
-    basin_pct = FALLBACK_PCT
+    basin_pct = FALLBACK_BASIN_PCT
     obs_label = "Dec 20, 2026 (iMap fallback)"
     swe_line = "of 1991–2020 Median"
-    st.warning(f"USDA NRCS REST API timed out ({err}). Displaying fallback {basin_pct:.0f}% from iMap screenshot.")
+
+if dung_pct is not None:
+    dung_pct_val = round(dung_pct, 1)
+    dung_label = f"Dungeness #943: {dung_pct_val:.0f}% ({dung_swe:.1f}/{dung_med:.1f} in.)"
+    dung_js_val = f"{dung_pct_val:.2f}"
+    show_dung_line = "true"
+else:
+    dung_pct_val = None
+    dung_label = "Dungeness #943: unavailable"
+    dung_js_val = "0"
+    show_dung_line = "false"
+
+if err is None:
+    st.success(f"Live data loaded ({n_stn}/4 stations) — Olympic Basin: {basin_pct:.0f}% • {dung_label}")
+else:
+    st.warning(f"USDA NRCS REST API timed out ({err}). Showing fallback {basin_pct:.0f}% for Olympic Basin.")
 
 html = f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><style>
@@ -118,6 +148,14 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <polygon points="480,172 522,180 480,184" fill="#f97316"/>
   <rect x="424" y="124" width="112" height="11" rx="5" fill="#1e293b"/><rect x="444" y="86" width="72" height="40" rx="3" fill="#0f172a"/><rect x="444" y="112" width="72" height="10" fill="#b91c1c"/>
 
+  <!-- Dungeness #943 Blue Indicator Line across Gauge & Snowman -->
+  <g id="dungLineGroup" style="display:none">
+    <line id="dungLine" x1="295" y1="493" x2="615" y2="493" stroke="#38bdf8" stroke-width="3.5"/>
+    <circle id="dungDot" cx="295" cy="493" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.5"/>
+    <rect id="dungTagBg" x="598" y="481" width="108" height="22" rx="6" fill="#0284c7" stroke="#e0f2fe" stroke-width="1"/>
+    <text id="dungTagTxt" x="652" y="496" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">#943: 0%</text>
+  </g>
+
   <g font-size="12" font-weight="600" fill="#fff">
     <line x1="295" y1="128" x2="295" y2="493" stroke="#e2e8f0" stroke-width="2"/>
     <line x1="286" y1="128" x2="310" y2="128" stroke="#fde68a" stroke-width="2.5"/>
@@ -129,12 +167,14 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
     <line x1="286" y1="493" x2="304" y2="493" stroke="#e2e8f0" stroke-width="2"/><text x="278" y="497" text-anchor="end">0%</text>
   </g>
 
-  <g transform="translate(660,295)">
-    <rect width="255" height="108" rx="12" fill="rgba(15,23,42,.85)" stroke="#38bdf8" stroke-width="1.5"/>
-    <text x="16" y="24" fill="#94a3b8" font-size="11" font-weight="600">OLYMPIC BASIN SWE</text>
-    <text id="bPct" x="16" y="56" fill="#fff" font-size="30" font-weight="700">{basin_pct:.0f}%</text>
-    <text x="16" y="78" fill="#7dd3fc" font-size="13">{swe_line}</text>
-    <text x="16" y="96" fill="#cbd5e1" font-size="11">{obs_label}</text>
+  <g transform="translate(660,278)">
+    <rect width="265" height="132" rx="12" fill="rgba(15,23,42,.88)" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="16" y="23" fill="#94a3b8" font-size="11" font-weight="600">OLYMPIC BASIN SWE</text>
+    <text id="bPct" x="16" y="54" fill="#fff" font-size="30" font-weight="700">{basin_pct:.0f}%</text>
+    <text x="16" y="75" fill="#e2e8f0" font-size="12">{swe_line}</text>
+    <line x1="16" y1="86" x2="249" y2="86" stroke="#334155" stroke-width="1"/>
+    <text x="16" y="104" fill="#38bdf8" font-size="12" font-weight="700">● {dung_label}</text>
+    <text x="16" y="121" fill="#94a3b8" font-size="11">{obs_label}</text>
   </g>
   <g id="snowLayer"></g>
 </svg>
@@ -148,14 +188,26 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 </div></div>
 <script>
 const FY=493, HT=128, FH=FY-HT, MAP_VAL={basin_pct:.2f};
+const SHOW_DUNG={show_dung_line}, DUNG_VAL={dung_js_val};
 const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
 const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), sn=document.getElementById('snowLayer');
+const dg=document.getElementById('dungLineGroup'), dl=document.getElementById('dungLine'), dd=document.getElementById('dungDot'), dtbg=document.getElementById('dungTagBg'), dtt=document.getElementById('dungTagTxt');
 let snowOn=true;
 function setPct(p){{
   const fillPct=Math.max(0,Math.min(100,p)), h=(fillPct/100)*FH, y=FY-h;
   fs.forEach(r=>{{r.setAttribute('y',y);r.setAttribute('height',h);}});
   ls.forEach(l=>{{l.setAttribute('y1',y);l.setAttribute('y2',y);}});
   sl.value=Math.round(p); sVal.textContent=Math.round(p)+'%'; bPct.textContent=Math.round(p)+'%';
+}}
+function setDungLine(){{
+  if(!SHOW_DUNG) {{ dg.style.display='none'; return; }}
+  const dp=Math.max(0,Math.min(100,DUNG_VAL)), y=FY-((dp/100)*FH);
+  dg.style.display='inline';
+  dl.setAttribute('y1',y); dl.setAttribute('y2',y);
+  dd.setAttribute('cy',y);
+  dtbg.setAttribute('y',y-11);
+  dtt.setAttribute('y',y+4);
+  dtt.textContent='#943: '+Math.round(DUNG_VAL)+'%';
 }}
 function drawSnow(){{
   sn.innerHTML=''; if(!snowOn)return;
@@ -170,7 +222,7 @@ function drawSnow(){{
 sl.oninput=e=>setPct(parseFloat(e.target.value));
 document.getElementById('bLive').onclick=()=>setPct(MAP_VAL);
 document.getElementById('bSnow').onclick=()=>{{snowOn=!snowOn;drawSnow();}};
-setPct(MAP_VAL); drawSnow();
+setPct(MAP_VAL); setDungLine(); drawSnow();
 </script></body></html>"""
 
 components.html(html, height=660, scrolling=False)
