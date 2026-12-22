@@ -118,3 +118,110 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
 <svg viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e3a5f"/><stop offset="60%" stop-color="#4a7fa5"/><stop offset="100%" stop-color="#cfe2f3"/></linearGradient>
+    <circle id="bB" cx="480" cy="405" r="88"/><circle id="bM" cx="480" cy="278" r="64"/><circle id="bH" cx="480" cy="174" r="46"/>
+    <clipPath id="cB"><use href="#bB"/></clipPath><clipPath id="cM"><use href="#bM"/></clipPath><clipPath id="cH"><use href="#bH"/></clipPath>
+  </defs>
+  <rect width="960" height="540" fill="url(#sky)"/>
+  <circle cx="770" cy="100" r="38" fill="#fef9c3" opacity=".8"/>
+  <rect x="0" y="380" width="960" height="160" fill="#334155"/>
+  <polygon points="0,380 140,240 260,310 380,180 510,270 620,160 760,265 960,210 960,380 0,380" fill="#334155"/>
+  <polygon points="140,240 106,274 128,269 144,282 162,269 178,266" fill="#f8fafc"/>
+  <polygon points="380,180 330,231 362,222 380,240 404,220 426,227" fill="#f8fafc"/>
+  <polygon points="620,160 562,218 594,206 618,229 648,204 678,214" fill="#f8fafc"/>
+  <polygon points="960,210 905,248 935,242 960,260" fill="#f8fafc"/>
+  <ellipse cx="480" cy="495" rx="112" ry="14" fill="#0f172a" opacity=".45"/>
+
+  <text x="480" y="36" text-anchor="middle" fill="#fff" font-size="22" font-weight="700">Olympic Peninsula Snowpack — % of 1991–2020 Median</text>
+  <text x="480" y="59" text-anchor="middle" fill="#e2e8f0" font-size="13">Source: USDA NRCS AWDB (SNOTEL #943, #974, #1107, #648) • Accessed: {query_date_str}</text>
+
+  <use href="#bB" fill="#d1d5db"/><g clip-path="url(#cB)"><rect id="fB" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lB" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bB" fill="none" stroke="#1e293b" stroke-width="3"/>
+  <use href="#bM" fill="#d1d5db"/><g clip-path="url(#cM)"><rect id="fM" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lM" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bM" fill="none" stroke="#1e293b" stroke-width="3"/>
+  <g stroke="#5c4033" stroke-width="6" stroke-linecap="round">
+    <line x1="418" y1="270" x2="345" y2="225"/><line x1="368" y1="239" x2="352" y2="206" stroke-width="4"/><line x1="358" y1="233" x2="334" y2="236" stroke-width="3.5"/>
+    <line x1="542" y1="270" x2="615" y2="225"/><line x1="592" y1="239" x2="608" y2="206" stroke-width="4"/><line x1="602" y1="233" x2="626" y2="236" stroke-width="3.5"/>
+  </g>
+  <circle cx="480" cy="262" r="6" fill="#1e293b"/><circle cx="480" cy="288" r="6" fill="#1e293b"/><circle cx="480" cy="314" r="6" fill="#1e293b"/>
+  <use href="#bH" fill="#d1d5db"/><g clip-path="url(#cH)"><rect id="fH" x="360" y="493" width="240" height="0" fill="#fff"/><line id="lH" x1="360" y1="493" x2="600" y2="493" stroke="#0284c7" stroke-width="2.5" stroke-dasharray="6,4"/></g><use href="#bH" fill="none" stroke="#1e293b" stroke-width="3"/>
+  <path d="M432,213 Q480,232 528,213 L532,228 Q480,247 428,228 Z" fill="#b91c1c"/><path d="M510,224 L526,284 L502,288 L492,228 Z" fill="#dc2626"/>
+  <circle cx="465" cy="162" r="4.5" fill="#0f172a"/><circle cx="495" cy="162" r="4.5" fill="#0f172a"/>
+  <polygon points="480,172 522,180 480,184" fill="#f97316"/>
+  <rect x="424" y="124" width="112" height="11" rx="5" fill="#1e293b"/><rect x="444" y="86" width="72" height="40" rx="3" fill="#0f172a"/><rect x="444" y="112" width="72" height="10" fill="#b91c1c"/>
+
+  <!-- Dungeness #943 Blue Indicator Line kept to the LEFT of the snowman -->
+  <g id="dungLineGroup" style="display:none">
+    <line id="dungLine" x1="295" y1="493" x2="368" y2="493" stroke="#38bdf8" stroke-width="3.5"/>
+    <circle id="dungDot" cx="295" cy="493" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.5"/>
+    <rect id="dungTagBg" x="150" y="481" width="108" height="22" rx="6" fill="#0284c7" stroke="#e0f2fe" stroke-width="1"/>
+    <text id="dungTagTxt" x="204" y="496" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">#943: 0%</text>
+  </g>
+
+  <g font-size="12" font-weight="600" fill="#fff">
+    <line x1="295" y1="128" x2="295" y2="493" stroke="#e2e8f0" stroke-width="2"/>
+    <line x1="286" y1="128" x2="310" y2="128" stroke="#fde68a" stroke-width="2.5"/>
+    <text x="278" y="122" text-anchor="end" fill="#fde68a">100%</text>
+    <text x="278" y="136" text-anchor="end" font-size="10" fill="#fde68a">1991–2020 Median</text>
+    <line x1="288" y1="223" x2="302" y2="223" stroke="#e2e8f0" stroke-width="1.5"/><text x="278" y="227" text-anchor="end">75%</text>
+    <line x1="286" y1="314" x2="304" y2="314" stroke="#e2e8f0" stroke-width="2"/><text x="278" y="318" text-anchor="end">50%</text>
+    <line x1="288" y1="405" x2="302" y2="405" stroke="#e2e8f0" stroke-width="1.5"/><text x="278" y="409" text-anchor="end">25%</text>
+    <line x1="286" y1="493" x2="304" y2="493" stroke="#e2e8f0" stroke-width="2"/><text x="278" y="497" text-anchor="end">0%</text>
+  </g>
+
+  <g transform="translate(660,278)">
+    <rect width="265" height="132" rx="12" fill="rgba(15,23,42,.88)" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="16" y="23" fill="#94a3b8" font-size="11" font-weight="600">OLYMPIC BASIN SWE</text>
+    <text id="bPct" x="16" y="54" fill="#fff" font-size="30" font-weight="700">{basin_pct:.0f}%</text>
+    <text x="16" y="75" fill="#e2e8f0" font-size="12">{swe_line}</text>
+    <line x1="16" y1="86" x2="249" y2="86" stroke="#334155" stroke-width="1"/>
+    <text x="16" y="104" fill="#38bdf8" font-size="12" font-weight="700">● {dung_label}</text>
+    <text x="16" y="121" fill="#94a3b8" font-size="11">{obs_label}</text>
+  </g>
+  <g id="snowLayer"></g>
+</svg>
+<div class="ctrl">
+  <div class="sgrp"><label><span>Olympic Basin % of 1991–2020 Median</span><span id="sVal">{basin_pct:.0f}%</span></label><input id="sl" type="range" min="0" max="150" value="{basin_pct:.0f}"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button id="bLive" class="pri">Live ({basin_pct:.0f}%)</button>
+    <button onclick="setPct(50)">50%</button><button onclick="setPct(75)">75%</button><button onclick="setPct(100)">100%</button>
+    <button id="bSnow">Toggle Snow</button>
+  </div>
+</div></div>
+<script>
+const FY=493, HT=128, FH=FY-HT, MAP_VAL={basin_pct:.2f};
+const SHOW_DUNG={show_dung_line}, DUNG_VAL={dung_js_val};
+const fs=['fB','fM','fH'].map(i=>document.getElementById(i)), ls=['lB','lM','lH'].map(i=>document.getElementById(i));
+const sl=document.getElementById('sl'), sVal=document.getElementById('sVal'), bPct=document.getElementById('bPct'), sn=document.getElementById('snowLayer');
+const dg=document.getElementById('dungLineGroup'), dl=document.getElementById('dungLine'), dd=document.getElementById('dungDot'), dtbg=document.getElementById('dungTagBg'), dtt=document.getElementById('dungTagTxt');
+let snowOn=true;
+function setPct(p){{
+  const fillPct=Math.max(0,Math.min(100,p)), h=(fillPct/100)*FH, y=FY-h;
+  fs.forEach(r=>{{r.setAttribute('y',y);r.setAttribute('height',h);}});
+  ls.forEach(l=>{{l.setAttribute('y1',y);l.setAttribute('y2',y);}});
+  sl.value=Math.round(p); sVal.textContent=Math.round(p)+'%'; bPct.textContent=Math.round(p)+'%';
+}}
+function setDungLine(){{
+  if(!SHOW_DUNG) {{ dg.style.display='none'; return; }}
+  const dp=Math.max(0,Math.min(100,DUNG_VAL)), y=FY-((dp/100)*FH);
+  dg.style.display='inline';
+  dl.setAttribute('y1',y); dl.setAttribute('y2',y);
+  dd.setAttribute('cy',y);
+  dtbg.setAttribute('y',y-11);
+  dtt.setAttribute('y',y+4);
+  dtt.textContent='#943: '+Math.round(DUNG_VAL)+'%';
+}}
+function drawSnow(){{
+  sn.innerHTML=''; if(!snowOn)return;
+  for(let i=0;i<36;i++){{
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',(Math.random()*960).toFixed(0)); c.setAttribute('cy','-10');
+    c.setAttribute('r',(Math.random()*2.2+1.2).toFixed(1)); c.setAttribute('fill','#fff'); c.setAttribute('opacity',(Math.random()*.5+.35).toFixed(2));
+    c.classList.add('snow-flake'); c.style.animationDuration=(Math.random()*6+6).toFixed(1)+'s'; c.style.animationDelay=(-Math.random()*12).toFixed(1)+'s';
+    sn.appendChild(c);
+  }}
+}}
+sl.oninput=e=>setPct(parseFloat(e.target.value));
+document.getElementById('bLive').onclick=()=>setPct(MAP_VAL);
+document.getElementById('bSnow').onclick=()=>{{snowOn=!snowOn;drawSnow();}};
+setPct(MAP_VAL); setDungLine(); drawSnow();
+</script></body></html>"""
+
+components.html(html, height=660, scrolling=False)
