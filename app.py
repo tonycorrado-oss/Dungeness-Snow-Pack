@@ -249,12 +249,12 @@ button.pri{{background:#0284c7;color:#fff;border-color:#0284c7}}
   <polygon points="480,172 522,180 480,184" fill="#f97316"/>
   <rect x="424" y="124" width="112" height="11" rx="5" fill="#1e293b"/><rect x="444" y="86" width="72" height="40" rx="3" fill="#0f172a"/><rect x="444" y="112" width="72" height="10" fill="#b91c1c"/>
 
-  <!-- Dungeness #943 Blue Indicator Line kept to the LEFT of the snowman -->
+  <!-- Dungeness #943 Blue Indicator Line kept cleanly separated from gauge text -->
   <g id="dungLineGroup" style="display:none">
     <line id="dungLine" x1="295" y1="493" x2="368" y2="493" stroke="#38bdf8" stroke-width="3.5"/>
     <circle id="dungDot" cx="295" cy="493" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.5"/>
-    <rect id="dungTagBg" x="150" y="481" width="108" height="22" rx="6" fill="#0284c7" stroke="#e0f2fe" stroke-width="1"/>
-    <text id="dungTagTxt" x="204" y="496" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">#943: 0%</text>
+    <rect id="dungTagBg" x="42" y="481" width="114" height="24" rx="6" fill="#0284c7" stroke="#e0f2fe" stroke-width="1.2"/>
+    <text id="dungTagTxt" x="99" y="497" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">#943: 0%</text>
   </g>
 
   <g font-size="12" font-weight="600" fill="#fff">
@@ -337,7 +337,7 @@ function setDungLine(){{
   dg.style.display='inline';
   dl.setAttribute('y1',y); dl.setAttribute('y2',y);
   dd.setAttribute('cy',y);
-  dtbg.setAttribute('y',y-11);
+  dtbg.setAttribute('y',y-12);
   dtt.setAttribute('y',y+4);
   dtt.textContent='#943: '+Math.round(DUNG_VAL)+'%';
 }}
